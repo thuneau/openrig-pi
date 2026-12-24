@@ -104,6 +104,7 @@ struct Rack {
     ir: [[f32; 1024]; 4],
     history: [f32; 1072],
     active: u32,
+    plate_mix: f32,
     fade: f32,
     gain: f32,
 }
@@ -124,6 +125,7 @@ pub unsafe extern "C" fn rig_init() {
         ir: [cab::make(8), cab::make(2), cab::make(1), cab::make(11)],
         history: [0.; 1072],
         active: 0,
+        plate_mix: 0.,
         fade: 0.,
         gain: 0.25,
     }));
@@ -186,6 +188,7 @@ pub unsafe extern "C" fn rig_process(
         }
         if changed & 128 != 0 {
             rack.plate.reset();
+            rack.plate_mix = 0.;
         }
         rack.active = requested;
     }
@@ -240,7 +243,7 @@ pub unsafe extern "C" fn rig_process(
         let mut a = [0.; 48];
         let mut b = a;
         for i in 0..48 {
-            mono[i] = (l[i] + r[i]) * 0.5;
+            mono[i] = (l[i] + r[i]) * 0.25;
         }
         rack.plate.block(
             plate::PlateMode::Plate,
@@ -252,10 +255,12 @@ pub unsafe extern "C" fn rig_process(
             0.,
             0,
         );
-        let mix = if ambient { 0.35 } else { 0.15 };
+        // Match OpenRig plate_inner at full width, with an additive wet return.
+        let target_mix = ((control >> 17) & 127) as f32 * (0.78 / 127.0);
         for i in 0..48 {
-            l[i] = l[i] * (1. - mix) + mix * a[i];
-            r[i] = r[i] * (1. - mix) + mix * b[i];
+            rack.plate_mix += 0.008 * (target_mix - rack.plate_mix);
+            l[i] += rack.plate_mix * a[i];
+            r[i] += rack.plate_mix * b[i];
         }
     }
     let target = if requested != bits || control & 1024 != 0 {

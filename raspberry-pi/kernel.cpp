@@ -101,7 +101,7 @@ extern "C" void rig_process (const s32 *, s32 *, unsigned);
 static const unsigned presets[] = {155,157,159,250};
 static const char *names[] = {"Clean / Twin","Crunch / Plexi","High gain / 5150","Ambient / JC-120"};
 static const unsigned Bypass=1024;
-static unsigned control=155 | Bypass | (8<<12);
+static unsigned control=155 | Bypass | (8<<12) | (24<<17);
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
 
@@ -119,12 +119,14 @@ static void Keys (unsigned char, const unsigned char keys[6])
 		if(key>=30 && key<=33)
 		{
 			unsigned index=key-30;
-			c=(c&0x1F000) | (index<<8) | presets[index];
+			c=(c&0x1F000) | (index<<8) | presets[index] | ((index==3 ? 57u : 24u)<<17);
 		}
-		else if(key==44) c^=Bypass;
+		else if(key==47) { if(c>>17) c-=1u<<17; } // [
+        else if(key==48) { if((c>>17)<127) c+=1u<<17; } // ]
+        else if(key==44) c^=Bypass;
 		else if(key==5) c|=Bypass;
-		else if(key==46 || key==87) { if((c>>12)<16) c+=4096; }
-		else if(key==45 || key==86) { if(c>>12) c-=4096; }
+		else if(key==46 || key==87) { if(((c>>12)&31)<16) c+=4096; }
+		else if(key==45 || key==86) { if((c>>12)&31) c-=4096; }
 		else
 		{
 			const unsigned usages[]={10,6,7,4,12,16,23,21}; // G C D A I M T R
@@ -266,6 +268,9 @@ TShutdownMode CKernel::Run ()
 		m_Logger.Write(FromKernel,LogError,"Need EVO 4 with soundopt=32");
 		return ShutdownHalt;
 	}
+	CDevice *logTarget=m_Logger.GetTarget();
+	m_Logger.SetNewTarget(nullptr);
+	m_Screen.Write("\033[H\033[J",6);
 	unsigned prevTime=0,prevBlocks=0;
 	while(monitor->IsActive())
 	{
@@ -300,8 +305,8 @@ TShutdownMode CKernel::Run ()
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v0.3     EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
-			"\n%u  %s   |   %s   |   Level %u/16\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v0.3.1     EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+			"Plate mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
 			"1 Clean   2 Crunch   3 High gain   4 Ambient\033[K\n"
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
@@ -310,13 +315,14 @@ TShutdownMode CKernel::Run ()
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
 			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u\033[K\n"
 			"%s%s\033[K",
-			idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",c>>12,(const char*)line[0],(const char*)line[1],
+			c>>17,idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"));
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
+	m_Logger.SetNewTarget(logTarget);
 	m_Logger.Write(FromKernel,LogError,"USB stream stopped");
 	return ShutdownHalt;
 }

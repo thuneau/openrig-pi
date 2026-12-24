@@ -21,8 +21,8 @@ try {
  & make.exe -B -j6 'SHELL=sh.exe' 'AARCH=64' 'RASPPI=4' 'OPTIMIZE=-O2 -DREALTIME -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000'
  if($LASTEXITCODE){throw 'Kernel build'}
  Set-Location $outputs
- $dest=New-Item -ItemType Directory -Force Boot-v0.3
+ $dest=New-Item -ItemType Directory -Force Boot-v0.3.1
  Copy-Item Boot-v0.2/* $dest.FullName -Force
  Copy-Item openrig-pi/raspberry-pi/kernel8-rpi4.img $dest.FullName -Force
- Compress-Archive -Path Boot-v0.3/* -DestinationPath OpenRig-Pi-v0.3.zip -Force
+ Compress-Archive -Path Boot-v0.3.1/* -DestinationPath OpenRig-Pi-v0.3.1.zip -Force
 }finally{Pop-Location;$env:Path=$old}

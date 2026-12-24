@@ -1,10 +1,10 @@
-# OpenRig Pi v0.3 • hardware test
+# OpenRig Pi v0.3.1 • hardware test
 
-Pi 4B, Audient EVO 4, 48 kHz, 24-bit USB audio. Based on OpenRig v1.6.0 and Circle evo4 commit 1d425d1. This build needs a Pi test. The last hardware-tested tag is v0.2-rust-dsp.
+Pi 4B, Audient EVO 4, 48 kHz, 24-bit USB audio. Based on OpenRig v1.6.0 and Circle evo4 commit 1d425d1. This build needs a Pi test. The last hardware-tested local tag is v0.3-rig.
 
 ## Installation and listening
 
-Power off the Pi with monitoring turned down. On the tested v0.2 FAT boot partition, preserve the old kernel and replace only kernel8-rpi4.img with the version from Boot-v0.3. The zip contains individual files. Do not flash it as a disk image. Leave dietpi-original and kernel8-v01.img alone. Eject safely. Roll back by restoring the kernel from Boot-v0.2.
+Power off the Pi with monitoring turned down. On the tested v0.3 FAT boot partition, preserve the old kernel and replace only kernel8-rpi4.img with the version from Boot-v0.3.1. The zip contains individual files. Do not flash it as a disk image. Leave dietpi-original and kernel8-v01.img alone. Eject safely. Roll back by restoring the kernel from Boot-v0.3.
 
 Attach HDMI0, a wired USB keyboard, the EVO 4, and optionally Ethernet to a trusted LAN. Plug the instrument into input 1. Set the monitor mix to USB playback. Keep the output low at first, particularly when disabling the cabinet. The rig starts in dry bypass with the clean preset selected at 8/16 (quarter gain). Select a preset to activate the chain.
 
@@ -16,6 +16,10 @@ Attach HDMI0, a wired USB keyboard, the EVO 4, and optionally Ethernet to a trus
 | 4 | Ambient | JC-120 2x12 | Compressor, amp, cab, chorus, ping-pong delay, plate |
 
 G gate, C compressor, D drive, A amp, I cabinet, M stereo chorus, T delay, R plate. B forces dry. Space toggles bypass. Plus and minus adjust level from 0 to 16. Presets reload defaults. Changes are temporary. The v0.2 wah test keys are retired in this build.
+
+## Plate mix
+
+[ lowers and ] raises the plate mix by one OpenRig control step per press. The wet return is added to the dry guitar. The default is 24/127 on presets 1 through 3 and 57/127 on preset 4. Selecting a preset restores its default. R toggles the plate. Startup logs clear after audio starts. During playback the logger keeps its internal buffer and stops printing over the meters.
 
 ## Browser monitor
 
