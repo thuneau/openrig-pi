@@ -1,6 +1,7 @@
-CIRCLEHOME = ../../circle
-OBJS = main.o kernel.o dsp.o
-LIBS	+= $(CIRCLEHOME)/lib/sched/libsched.a \
+CIRCLEHOME = ../../../work/circle03
+OBJS = main.o kernel.o
+LIBS	+= librig.a  $(CIRCLEHOME)/lib/net/libnet.a \
+            $(CIRCLEHOME)/lib/sched/libsched.a \
 	   $(CIRCLEHOME)/lib/sound/libsound.a \
 	   $(CIRCLEHOME)/lib/usb/libusb.a \
 	   $(CIRCLEHOME)/lib/input/libinput.a \

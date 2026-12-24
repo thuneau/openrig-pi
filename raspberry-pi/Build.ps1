@@ -2,17 +2,27 @@ $ErrorActionPreference='Stop'
 $outputs=(Resolve-Path "$PSScriptRoot/../..").Path
 $work=(Resolve-Path "$outputs/../work").Path
 $old=$env:Path
-Push-Location $outputs
+Push-Location $work
 try {
  $env:Path="$work\bin;$work\xpack-windows-build-tools-4.4.1-3\bin;$old"
- & ./Test.ps1
- & ./openrig-pi/raspberry-pi/Rust.ps1
- foreach($dir in 'circle/lib','circle/lib/sched','circle/lib/sound','circle/lib/usb','circle/lib/input','circle/lib/fs','openrig-pi/raspberry-pi'){
-   & make.exe -j6 -C $dir 'SHELL=sh.exe' 'AARCH=64' 'RASPPI=4' 'EXTRAINCLUDE=-DREALTIME'
-   if($LASTEXITCODE){throw "Build failed in $dir"}
+ if(!(Test-Path circle03/Rules.mk)){
+  git -C "$outputs/circle" archive --format=tar --output="$work/circle03.tar" 1d425d1
+  if($LASTEXITCODE){throw 'Circle archive'}
+  New-Item circle03 -ItemType Directory -Force | Out-Null
+  tar.exe -xf circle03.tar -C circle03
+  if($LASTEXITCODE){throw 'Circle unpack'}
  }
- $dest=New-Item -ItemType Directory -Force Boot-v0.2
- Copy-Item Boot/* $dest.FullName -Force
+ foreach($dir in 'lib','lib/sched','lib/sound','lib/usb','lib/input','lib/fs','lib/net'){
+  & make.exe -j6 -C "circle03/$dir" 'SHELL=sh.exe' 'AARCH=64' 'RASPPI=4' 'OPTIMIZE=-O2 -DREALTIME -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000'
+  if($LASTEXITCODE){throw $dir}
+ }
+ Set-Location $PSScriptRoot
+ & ./Rust.ps1
+ & make.exe -B -j6 'SHELL=sh.exe' 'AARCH=64' 'RASPPI=4' 'OPTIMIZE=-O2 -DREALTIME -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000'
+ if($LASTEXITCODE){throw 'Kernel build'}
+ Set-Location $outputs
+ $dest=New-Item -ItemType Directory -Force Boot-v0.3
+ Copy-Item Boot-v0.2/* $dest.FullName -Force
  Copy-Item openrig-pi/raspberry-pi/kernel8-rpi4.img $dest.FullName -Force
- Compress-Archive -Path Boot-v0.2/* -DestinationPath OpenRig-Pi-v0.2.zip -Force
-} finally {Pop-Location; $env:Path=$old}
+ Compress-Archive -Path Boot-v0.3/* -DestinationPath OpenRig-Pi-v0.3.zip -Force
+}finally{Pop-Location;$env:Path=$old}

@@ -78,95 +78,6 @@ boolean CKernel::Initialize (void)
 #include <circle/usb/usbkeyboard.h>
 #include <circle/string.h>
 
-extern "C" void rig_init ();
-extern "C" void rig_process (s32 *pcm, unsigned mode);
-static volatile unsigned mode = 0;
-
-// USB HID usage codes. Ignore repeat reports until the relevant key is released.
-static void Keys (unsigned char, const unsigned char keys[6])
-{
-	static unsigned previous = 0, last = 1;
-	unsigned pressed = 0;
-	for (unsigned i = 0; i < 6; ++i)
-	{
-		switch (keys[i])
-		{
-		case 0x05: pressed |= 1; break; // B
-		case 0x1A: pressed |= 2; break; // W
-		case 0x0F: pressed |= 4; break; // L
-		case 0x2C: pressed |= 8; break; // Space
-		}
-	}
-	const unsigned down = pressed & ~previous;
-	previous = pressed;
-	if (down & 1) mode = 0;
-	else if (down & 2) mode = last = 1;
-	else if (down & 4) mode = last = 2;
-	else if (down & 8) mode = mode ? 0 : last;
-}
-
-static void Peak (volatile unsigned &peak, s32 v)
-{
-	unsigned a = v < 0 ? -v : v;
-	if (a > peak) peak = a;
-}
-
-// The USB IRQ serializes RX and TX. Process one 1 ms block as soon as
-// it fills. Partial blocks count toward total occupancy but cannot play yet.
-class Monitor final : public CUSBSoundBaseDevice
-{
-public:
-	Monitor () : CUSBSoundBaseDevice (48000, DeviceModeTXRX) {}
-	volatile unsigned rx=0, tx=0, underruns=0, dropped=0, malformed=0, level=0;
-	volatile unsigned inPeak=0, outPeak=0, blocks=0, busy=0, worst=0, late=0;
-private:
-	static constexpr unsigned Capacity=512, Block=48;
-	s32 stage[Block], fifo[Capacity];
-	unsigned used=0, head=0, tail=0;
-	bool primed=false;
-
-	void PutChunk (const u32 *p, unsigned count) override
-	{
-		if (count % 4) { ++malformed; return; }
-		for (unsigned i=0; i<count; i+=4)
-		{
-			++rx;
-			if (head-tail+used >= Capacity) { ++dropped; continue; }
-			stage[used++] = static_cast<s32> (p[i]);
-			Peak (inPeak, stage[used-1]);
-			if (used != Block) continue;
-			const unsigned start = CTimer::GetClockTicks ();
-			rig_process (stage, mode);
-			const unsigned elapsed = CTimer::GetClockTicks () - start;
-			busy += elapsed;
-			++blocks;
-			if (elapsed > worst) worst = elapsed;
-			if (elapsed >= 1000) ++late;
-			for (auto v : stage)
-			{
-				Peak (outPeak, v);
-				fifo[head++ % Capacity] = v;
-			}
-			used = 0;
-		}
-		level = head-tail+used;
-	}
-
-	unsigned GetChunk (u32 *p, unsigned count) override
-	{
-		if (count % 4) { ++malformed; return 0; }
-		if (!primed && head-tail >= 144) primed=true;
-		if (primed && head-tail < count/4) { ++underruns; primed=false; }
-		for (unsigned i=0; i<count; i+=4)
-		{
-			p[i]=p[i+1]=primed ? fifo[tail++ % Capacity] : 0;
-			p[i+2]=p[i+3]=0;
-			++tx;
-		}
-		return count;
-	}
-};
-
 static void Bar (char *s, unsigned peak)
 {
 	// 3 dB steps, 0 dBFS at the right edge.
@@ -179,50 +90,233 @@ static void Bar (char *s, unsigned peak)
 	s[24]=0;
 }
 
+
+#include <circle/multicore.h>
+#include <circle/net/httpdaemon.h>
+#include <circle/net/netsubsystem.h>
+#include <circle/net/ipaddress.h>
+
+extern "C" void rig_init ();
+extern "C" void rig_process (const s32 *, s32 *, unsigned);
+static const unsigned presets[] = {155,157,159,250};
+static const char *names[] = {"Clean / Twin","Crunch / Plexi","High gain / 5150","Ambient / JC-120"};
+static const unsigned Bypass=1024;
+static unsigned control=155 | Bypass | (8<<12);
+static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
+static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
+
+static void Keys (unsigned char, const unsigned char keys[6])
+{
+	static u8 last[6]={};
+	unsigned c=Load(control);
+	for(unsigned i=0;i<6;i++)
+	{
+		unsigned key=keys[i];
+		if(!key) continue;
+		bool held=false;
+		for(auto k:last) if(k==key) held=true;
+		if(held) continue;
+		if(key>=30 && key<=33)
+		{
+			unsigned index=key-30;
+			c=(c&0x1F000) | (index<<8) | presets[index];
+		}
+		else if(key==44) c^=Bypass;
+		else if(key==5) c|=Bypass;
+		else if(key==46 || key==87) { if((c>>12)<16) c+=4096; }
+		else if(key==45 || key==86) { if(c>>12) c-=4096; }
+		else
+		{
+			const unsigned usages[]={10,6,7,4,12,16,23,21}; // G C D A I M T R
+			for(unsigned j=0;j<8;j++) if(key==usages[j]) c^=1u<<j;
+		}
+	}
+	memcpy(last,keys,6);
+	Store(control,c);
+}
+
+static void Peak (unsigned &peak,s32 value)
+{
+	unsigned a=value<0 ? -value : value;
+	if(a>Load(peak)) Store(peak,a);
+}
+
+// USB owns head/tail. Core 1 owns done. Publish complete frames with release
+// ordering. The 16-slot index wraps independently of the 32-bit frame clock.
+struct Audio
+{
+	struct Slot { s32 in[48],out[96]; } slots[16];
+	alignas(64) unsigned head=0,tail=0,rx=0,tx=0,inPeak=0,outPeak=0;
+	unsigned underruns=0,dropped=0,malformed=0,level=0;
+	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0;
+};
+static Audio audio;
+
+class Engine final : public CMultiCoreSupport
+{
+public:
+	Engine (): CMultiCoreSupport (CMemorySystem::Get ()) {}
+	void Run (unsigned core) override
+	{
+		if(core!=1) { for(;;) asm volatile("wfe"); }
+		unsigned pos=0,seq=0;
+		for(;;)
+		{
+			while(Load(audio.head)-pos<48) asm volatile("wfe");
+			auto &slot=audio.slots[seq++ & 15];
+			unsigned start=CTimer::GetClockTicks();
+			rig_process(slot.in,slot.out,Load(control));
+			unsigned dt=CTimer::GetClockTicks()-start;
+			pos+=48;
+			Store(audio.done,pos);
+			Store(audio.busy,Load(audio.busy)+dt);
+			Store(audio.blocks,Load(audio.blocks)+1);
+			if(dt>Load(audio.worst)) Store(audio.worst,dt);
+			if(dt>=1000) Store(audio.late,Load(audio.late)+1);
+		}
+	}
+};
+
+class Monitor final : public CUSBSoundBaseDevice
+{
+public:
+	Monitor (): CUSBSoundBaseDevice(48000,DeviceModeTXRX) {}
+private:
+	unsigned write=0,read=0;
+	bool primed=false;
+	void PutChunk(const u32 *p,unsigned count) override
+	{
+		if(count%4){++audio.malformed;return;}
+		unsigned h=Load(audio.head),t=Load(audio.tail);
+		for(unsigned i=0;i<count;i+=4)
+		{
+			++audio.rx;
+			if(h-t>=768){++audio.dropped;continue;}
+			s32 v=static_cast<s32>(p[i]);
+			Peak(audio.inPeak,v);
+			audio.slots[write/48].in[write%48]=v;
+			write=(write+1)%768;
+			++h;
+		}
+		audio.level=h-t;
+		Store(audio.head,h);
+		asm volatile("dsb ishst\nsev" ::: "memory");
+	}
+	unsigned GetChunk(u32 *p,unsigned count) override
+	{
+		if(count%4){++audio.malformed;return 0;}
+		unsigned t=Load(audio.tail),ready=Load(audio.done)-t;
+		if(!primed && Load(audio.head)-t>=144 && ready>=96) primed=true;
+		if(primed && ready<count/4){++audio.underruns;primed=false;}
+		for(unsigned i=0;i<count;i+=4)
+		{
+			s32 left=0,right=0;
+			if(primed)
+			{
+				auto pair=&audio.slots[read/48].out[2*(read%48)];
+				left=pair[0];right=pair[1];
+				read=(read+1)%768;
+				++t;
+			}
+			Peak(audio.outPeak,left);Peak(audio.outPeak,right);
+			p[i]=left;p[i+1]=right;p[i+2]=p[i+3]=0;
+			++audio.tx;
+		}
+		Store(audio.tail,t);
+		return count;
+	}
+};
+// Only fixed assets and read-only telemetry. Never echo requests into the page.
+static char statusJson[768]="{}";
+static const char site[] =
+#include "dashboard.h"
+;
+class Web final : public CHTTPDaemon
+{
+public:
+	Web(CNetSubSystem *net, CSocket *s=nullptr):CHTTPDaemon(net,s,8192,HTTP_PORT,0,3){}
+	CHTTPDaemon *CreateWorker(CNetSubSystem *n,CSocket *s) override {return new Web(n,s);}
+	THTTPStatus GetContent(const char *path,const char *,const char *,u8 *buffer,
+				unsigned *length,const char **type) override
+	{
+		const char *content=site;
+		if(!strcmp(path,"/status.json")) {content=statusJson;*type="application/json";}
+		else if(strcmp(path,"/") && strcmp(path,"/index.html")) return HTTPNotFound;
+		unsigned size=strlen(content);
+		if(size>*length) return HTTPInternalServerError;
+		memcpy(buffer,content,size); *length=size;
+		return HTTPOK;
+	}
+};
+static_assert(sizeof site<8192,"dashboard too large");
+
 TShutdownMode CKernel::Run ()
 {
-	Monitor monitor;
-	auto keyboard = static_cast<CUSBKeyboardDevice *> (m_DeviceNameService.GetDevice ("ukbd1", FALSE));
-	if (keyboard) keyboard->RegisterKeyStatusHandlerRaw (Keys);
-	rig_init ();
-	if (m_Options.GetSoundOption () != 32 || monitor.GetHWRXChannels () != 4
-	    || monitor.GetHWTXChannels () != 4 || !monitor.Start ())
+	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
+	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
+	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
+	bool online=net->Initialize(FALSE),serving=false;
+	auto engine=new Engine;
+	rig_init();
+	if(!engine->Initialize()) {m_Logger.Write(FromKernel,LogError,"Core start failed");return ShutdownHalt;}
+	auto monitor=new Monitor;
+	if(m_Options.GetSoundOption()!=32 || monitor->GetHWRXChannels()!=4
+	   || monitor->GetHWTXChannels()!=4 || !monitor->Start())
 	{
-		m_Logger.Write (FromKernel, LogError, "Need 4x4 USB, soundopt=32, 48000 Hz");
+		m_Logger.Write(FromKernel,LogError,"Need EVO 4 with soundopt=32");
 		return ShutdownHalt;
 	}
-	// Reserve only the lower rows. Keep recent enumeration messages above.
-	m_Screen.Write ("\n\n\n\n\n\n\n\n\n\n",10);
-	unsigned row = m_Screen.GetRows () > 10 ? m_Screen.GetRows ()-10 : 1;
-	unsigned prevTime=0, prevBlocks=0;
-	const char *labels[]={"DRY BYPASS     ","AUTO-WAH       ","LFO AUTO-FILTER"};
-	while (monitor.IsActive ())
+	unsigned prevTime=0,prevBlocks=0;
+	while(monitor->IsActive())
 	{
-		m_Scheduler.MsSleep (100);
-		unsigned peakIn=__atomic_exchange_n (&monitor.inPeak,0,__ATOMIC_RELAXED);
-		unsigned peakOut=__atomic_exchange_n (&monitor.outPeak,0,__ATOMIC_RELAXED);
-		char in[25], out[25];
-		Bar (in,peakIn);
-		Bar (out,peakOut);
-		unsigned time=monitor.busy, blocks=monitor.blocks;
-		unsigned n=blocks-prevBlocks, tenths=n ? (time-prevTime)/n : 0;
-		prevTime=time; prevBlocks=blocks;
+		m_Scheduler.MsSleep(100);
+		CString ip;
+		if(online && net->IsRunning())
+		{
+			if(!serving){new Web(net);serving=true;}
+			net->GetConfig()->GetIPAddress()->Format(&ip);
+		}
+		unsigned c=Load(control),idx=(c>>8)&3;
+		unsigned pi=__atomic_exchange_n(&audio.inPeak,0,__ATOMIC_RELAXED);
+		unsigned po=__atomic_exchange_n(&audio.outPeak,0,__ATOMIC_RELAXED);
+		char in[25],out[25];Bar(in,pi);Bar(out,po);
+		unsigned blocks=Load(audio.blocks),time=Load(audio.busy),n=blocks-prevBlocks;
+		unsigned tenths=n?(time-prevTime)/n:0;
+		prevTime=time;prevBlocks=blocks;
+		const char *fx[]={"Gate","Comp","Drive","Amp","Cab","Chorus","Delay","Plate"};
+		const char *keys="GCDAIMTR";
+		CString line[2];
+		for(unsigned i=0;i<8;i++){
+			CString item;
+			item.Format("%c %s [%c]  ",keys[i],fx[i],c&(1u<<i)?'X':'-');
+			line[i/4].Append(item);
+		}
+		CString json;
+		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
+			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
+			"\"malformed\":%u,\"late\":%u,\"blocks\":%u}",
+			names[idx],c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
+			audio.dropped,audio.malformed,Load(audio.late),blocks);
+		// HTTP workers and screen task are cooperative on core zero.
+		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
-		page.Format ("\033[%u;1HOpenRig Pi v0.2  |  OpenRig 1.6.0  |  EVO 4  48 kHz  24 bit\033[K\n"
-			     "%s    USB keyboard: %s\033[K\n"
-			     "B dry   W auto-wah   L LFO   Space toggle bypass\033[K\n"
-			     " IN  [%s] %s\033[K\n"
-			     "OUT  [%s] %s\033[K\n"
-			     "RX %u   TX %u   FIFO %u frames\033[K\n"
-			     "Underruns %u   Dropped %u   Malformed %u\033[K\n"
-			     "Rust DSP %u.%u%% of 1 ms   Max %u us   >=1 ms %u\033[K\n"
-			     "Input 1 -> stereo 1/2   -12 dB   Block 48 frames\033[K",
-			     row, labels[mode], keyboard ? "ready" : "absent",
-			     in,peakIn>=8388607 ? "CLIP" : "",out,peakOut>=8388607 ? "CLIP" : "",
-			     monitor.rx,monitor.tx,monitor.level,monitor.underruns,monitor.dropped,
-			     monitor.malformed,tenths/10,tenths%10,monitor.worst,monitor.late);
-		m_Screen.Write ((const char *)page,page.GetLength ());
+		page.Format("\033[1;1HOPENRIG PI   v0.3     EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+			"\n%u  %s   |   %s   |   Level %u/16\033[K\n"
+			"1 Clean   2 Crunch   3 High gain   4 Ambient\033[K\n"
+			"%s\033[K\n%s\033[K\n"
+			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
+			" IN [%s] %s\033[K\nOUT [%s] %s\033[K\n"
+			"RX %u  TX %u  FIFO %u frames\033[K\n"
+			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
+			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u\033[K\n"
+			"%s%s\033[K",
+			idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",c>>12,(const char*)line[0],(const char*)line[1],
+			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
+			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
+			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,
+			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"));
+		m_Screen.Write((const char*)page,page.GetLength());
 	}
-	m_Logger.Write (FromKernel, LogError, "USB stream stopped");
+	m_Logger.Write(FromKernel,LogError,"USB stream stopped");
 	return ShutdownHalt;
 }
