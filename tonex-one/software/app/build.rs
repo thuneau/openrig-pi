@@ -8,6 +8,11 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    // Only the Android app uses the cdylib entry point. MinGW otherwise tries
+    // to export every Rust symbol in an unoptimized Windows desktop build.
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-gnu") {
+        println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-all-symbols");
+    }
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
     let build = match (git(&["rev-list", "--count", "HEAD"]), git(&["rev-parse", "--short", "HEAD"])) {
@@ -19,6 +24,7 @@ fn main() {
     };
     println!("cargo:rustc-env=TONEX_BUILD={build}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=app.manifest");
         println!("cargo:rerun-if-changed=app.rc");
         println!("cargo:rerun-if-changed=../assets/logo/app.ico");
         embed_resource::compile("app.rc", embed_resource::NONE)

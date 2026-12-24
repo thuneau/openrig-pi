@@ -2,7 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto')
 const http = require('node:http'), net = require('node:net')
 const keyFile = path.resolve(__dirname, '../../../work/rig-owner.pem')
-const commands = ['preset','level','mix','bypass','gate','comp','drive','amp','cab','chorus','delay','plate','upload','trial','rollback']
+const commands = ['preset','level','mix','bypass','gate','comp','drive','amp','cab','chorus','delay','plate','upload','trial','rollback','evo','evo-save']
 function prepare(){
   if(!fs.existsSync(keyFile)){
     const {privateKey} = crypto.generateKeyPairSync('ed25519')

@@ -25,6 +25,18 @@ static void Rotate()
 	}
 }
 
+static bool Mount()
+{
+    if(!card) return false;
+	if(!mounted){
+		if(!card->Initialize() || f_mount(&volume,"SD:",1)!=FR_OK){
+			card=nullptr; // retry only after a fresh boot
+			return false;
+		}
+		mounted=true;
+	}
+	return true;
+}
 static bool Save(const u8 *image,unsigned size)
 {
 	if(size<65536 || size>limit) return false;
@@ -33,15 +45,8 @@ static bool Save(const u8 *image,unsigned size)
 		if(image[i]==marker[0] && !memcmp(image+i,marker,sizeof marker)){found=true;break;}
 	if(!found) return false;
 	staged=false;
-	if(!card) return false;
-	if(!mounted){
-		if(!card->Initialize() || f_mount(&volume,"SD:",1)!=FR_OK){
-			card=nullptr; // retry only after a fresh boot
-			return false;
-		}
-		mounted=true;
-	}
-	FIL file;
+	if(!Mount())return false;
+    FIL file;
 	const char *target="SD:/rigtest.img";
 	if(f_open(&file,target,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) return false;
 	UINT count=0;
@@ -59,12 +64,21 @@ static bool Save(const u8 *image,unsigned size)
 	return staged;
 }
 
-static bool Apply(const u8 *packet,unsigned size)
+}
+#include "evo.h"
+namespace Remote {
+static bool Apply(const u8 *packet,unsigned size,CString &reply)
 {
 	if(busy || restart || size<97 || size>limit+97 || memcmp(packet+64,challenge,32)) return false;
 	if(crypto_ed25519_check(packet,ownerKey,packet+64,size-64)!=0) return false;
 	Rotate();
 	unsigned op=packet[96];
+	if((op==15 || op==16) && size==97){
+		busy=true;
+		bool ok=Evo::Command(op,reply);
+		busy=false;
+		return ok;
+	}
 	if(op==12){
 		busy=true;
 		bool ok=Save(packet+97,size-97);

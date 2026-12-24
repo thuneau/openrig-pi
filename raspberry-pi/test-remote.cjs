@@ -4,7 +4,7 @@ process.chdir(__dirname)
 const key=fs.readFileSync('../../../work/rig-owner.pem')
 const pub=crypto.createPublicKey(key)
 const raw=pub.export({format:'der',type:'spki'}).subarray(-32)
-const boot='../../Boot-v0.4/'
+const boot='../../Boot-v0.4.1/'
 const img=fs.readFileSync(boot+'kernel8-rpi4.img')
 assert(img.includes(raw))
 assert(!img.includes(key))
@@ -34,7 +34,7 @@ const server=http.createServer(async(req,res)=>{
 server.listen(0,'127.0.0.1',async()=>{
   const send=p=>request('127.0.0.1',p?'/rig':'/challenge',p,server.address().port)
   try{
-    const commands='preset level mix bypass gate comp drive amp cab chorus delay plate upload trial rollback'.split(' ')
+    const commands='preset level mix bypass gate comp drive amp cab chorus delay plate upload trial rollback evo evo-save'.split(' ')
     for(const [id,cmd] of commands.entries()){
       const v=[4,16,127][id]??1
       expected=id<12?Buffer.from([id,v]):id===12?Buffer.concat([Buffer.from([12]),img]):Buffer.from([id])
@@ -46,6 +46,6 @@ server.listen(0,'127.0.0.1',async()=>{
       assert.equal((await send(p)).ok,true)
       await assert.rejects(send(p),/400/)
     }
-    console.log('Mock HTTP: all 15 commands, full kernel, tamper, replay and boot package checks passed')
+    console.log('Mock HTTP: all 17 commands, full kernel, tamper, replay and boot package checks passed')
   }finally{server.close()}
 })

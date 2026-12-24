@@ -256,9 +256,9 @@ public:
 			const char *header;
 			const u8 *packet;
 			unsigned bytes;
-			if(!GetMultipartFormPart(&header,&packet,&bytes) || !Remote::Apply(packet,bytes))
+			if(!GetMultipartFormPart(&header,&packet,&bytes) || !Remote::Apply(packet,bytes,reply))
 				return HTTPBadRequest;
-			reply.Format("{\"ok\":true,\"control\":%u,\"staged\":%u,\"restarting\":%u}",
+			if(!reply.GetLength()) reply.Format("{\"ok\":true,\"control\":%u,\"staged\":%u,\"restarting\":%u}",
 				Load(control),unsigned(Remote::staged),unsigned(Remote::restart!=0));
 			content=reply;*type="application/json";
 		}
@@ -277,6 +277,7 @@ TShutdownMode CKernel::Run ()
 	Remote::card=new CEMMCDevice(&m_Interrupt,&m_Timer,&m_ActLED);
 	Remote::trial=m_Options.GetAppOptionDecimal("rigtrial",0)==1;
 	Remote::Rotate();
+    Evo::Init(m_DeviceNameService);
 	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
 	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
 	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
@@ -327,13 +328,13 @@ TShutdownMode CKernel::Run ()
 		CString json;
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
-			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"0.4\",\"trial\":%u,\"staged\":%u}",
+			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"0.4.1\",\"trial\":%u,\"staged\":%u}",
 			names[idx],c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,unsigned(Remote::trial),unsigned(Remote::staged));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v0.4 %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v0.4.1 %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
 			"Plate mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
 			"1 Clean   2 Crunch   3 High gain   4 Ambient\033[K\n"
 			"%s\033[K\n%s\033[K\n"

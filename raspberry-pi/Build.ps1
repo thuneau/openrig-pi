@@ -31,7 +31,7 @@ try {
  & make.exe -B -j6 'SHELL=sh.exe' 'AARCH=64' 'RASPPI=4' 'OPTIMIZE=-O2 -DREALTIME -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000 -DHEAP_BLOCK_BUCKET_SIZES=0x40,0x400,0x1000,0x4000,0x10000,0x40000,0x80000,0x100000,0x210000'
  if($LASTEXITCODE){throw 'Kernel build'}
  Set-Location $outputs
- $dest=New-Item -ItemType Directory -Force Boot-v0.4
+ $dest=New-Item -ItemType Directory -Force Boot-v0.4.1
  Copy-Item Boot-v0.2/* $dest.FullName -Force
  Copy-Item openrig-pi/raspberry-pi/kernel8-rpi4.img $dest.FullName -Force
  $config=(Get-Content "$dest/config.txt" -Raw).Replace('kernel=kernel8-rpi4.img',"kernel=rigtest.img\rcmdline=trial.txt".Replace('\r',[Environment]::NewLine))
@@ -39,5 +39,5 @@ try {
  Set-Content "$dest/trial.txt" ((Get-Content "$dest/cmdline.txt" -Raw).Trim()+' rigtrial=1') -Encoding ascii
  & node openrig-pi/raspberry-pi/test-remote.cjs
  if($LASTEXITCODE){throw 'Remote tests'}
- Compress-Archive -Path Boot-v0.4/* -DestinationPath OpenRig-Pi-v0.4.zip -Force
+ Compress-Archive -Path Boot-v0.4.1/* -DestinationPath OpenRig-Pi-v0.4.1.zip -Force
 }finally{Pop-Location;$env:Path=$old}
