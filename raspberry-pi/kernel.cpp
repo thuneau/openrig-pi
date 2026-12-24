@@ -105,6 +105,11 @@ static unsigned control=155 | Bypass | (8<<12) | (24<<17);
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
 
+static unsigned Preset(unsigned c,unsigned index)
+{
+	return (c&0x1F000) | (index<<8) | presets[index] | ((index==3 ? 57u : 24u)<<17);
+}
+
 static void Keys (unsigned char, const unsigned char keys[6])
 {
 	static u8 last[6]={};
@@ -119,7 +124,7 @@ static void Keys (unsigned char, const unsigned char keys[6])
 		if(key>=30 && key<=33)
 		{
 			unsigned index=key-30;
-			c=(c&0x1F000) | (index<<8) | presets[index] | ((index==3 ? 57u : 24u)<<17);
+			c=Preset(c,index);
 		}
 		else if(key==47) { if(c>>17) c-=1u<<17; } // [
         else if(key==48) { if((c>>17)<127) c+=1u<<17; } // ]
@@ -228,7 +233,7 @@ private:
 		return count;
 	}
 };
-// Only fixed assets and read-only telemetry. Never echo requests into the page.
+#include "remote.h"
 static char statusJson[768]="{}";
 static const char site[] =
 #include "dashboard.h"
@@ -236,13 +241,28 @@ static const char site[] =
 class Web final : public CHTTPDaemon
 {
 public:
-	Web(CNetSubSystem *net, CSocket *s=nullptr):CHTTPDaemon(net,s,8192,HTTP_PORT,0,3){}
+	Web(CNetSubSystem *net, CSocket *s=nullptr):CHTTPDaemon(net,s,8192,HTTP_PORT,Remote::limit+1024,3){}
 	CHTTPDaemon *CreateWorker(CNetSubSystem *n,CSocket *s) override {return new Web(n,s);}
 	THTTPStatus GetContent(const char *path,const char *,const char *,u8 *buffer,
 				unsigned *length,const char **type) override
 	{
 		const char *content=site;
-		if(!strcmp(path,"/status.json")) {content=statusJson;*type="application/json";}
+		CString reply;
+		if(!strcmp(path,"/challenge")){
+			reply.Format("{\"nonce\":\"%s\"}",Remote::challenge);
+			content=reply;*type="application/json";
+		}
+		else if(!strcmp(path,"/rig")){
+			const char *header;
+			const u8 *packet;
+			unsigned bytes;
+			if(!GetMultipartFormPart(&header,&packet,&bytes) || !Remote::Apply(packet,bytes))
+				return HTTPBadRequest;
+			reply.Format("{\"ok\":true,\"control\":%u,\"staged\":%u,\"restarting\":%u}",
+				Load(control),unsigned(Remote::staged),unsigned(Remote::restart!=0));
+			content=reply;*type="application/json";
+		}
+		else if(!strcmp(path,"/status.json")) {content=statusJson;*type="application/json";}
 		else if(strcmp(path,"/") && strcmp(path,"/index.html")) return HTTPNotFound;
 		unsigned size=strlen(content);
 		if(size>*length) return HTTPInternalServerError;
@@ -254,6 +274,9 @@ static_assert(sizeof site<8192,"dashboard too large");
 
 TShutdownMode CKernel::Run ()
 {
+	Remote::card=new CEMMCDevice(&m_Interrupt,&m_Timer,&m_ActLED);
+	Remote::trial=m_Options.GetAppOptionDecimal("rigtrial",0)==1;
+	Remote::Rotate();
 	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
 	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
 	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
@@ -275,6 +298,11 @@ TShutdownMode CKernel::Run ()
 	while(monitor->IsActive())
 	{
 		m_Scheduler.MsSleep(100);
+		if(Remote::restart && !--Remote::restart){
+			monitor->Cancel();
+			m_Scheduler.MsSleep(100);
+			return ShutdownReboot;
+		}
 		CString ip;
 		if(online && net->IsRunning())
 		{
@@ -299,13 +327,13 @@ TShutdownMode CKernel::Run ()
 		CString json;
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
-			"\"malformed\":%u,\"late\":%u,\"blocks\":%u}",
+			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"0.4\",\"trial\":%u,\"staged\":%u}",
 			names[idx],c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
-			audio.dropped,audio.malformed,Load(audio.late),blocks);
+			audio.dropped,audio.malformed,Load(audio.late),blocks,unsigned(Remote::trial),unsigned(Remote::staged));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v0.3.1     EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v0.4 %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
 			"Plate mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
 			"1 Clean   2 Crunch   3 High gain   4 Ambient\033[K\n"
 			"%s\033[K\n%s\033[K\n"
@@ -315,7 +343,7 @@ TShutdownMode CKernel::Run ()
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
 			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u\033[K\n"
 			"%s%s\033[K",
-			c>>17,idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
+			Remote::trial?"TRIAL":"BASE",c>>17,idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,

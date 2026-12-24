@@ -1,6 +1,6 @@
-CIRCLEHOME = ../../../work/circle03
-OBJS = main.o kernel.o
-LIBS	+= librig.a  $(CIRCLEHOME)/lib/net/libnet.a \
+CIRCLEHOME = ../../../work/circle04
+OBJS = main.o kernel.o vendor/monocypher.o vendor/monocypher-ed25519.o
+LIBS	+= librig.a $(CIRCLEHOME)/addon/fatfs/libfatfs.a $(CIRCLEHOME)/addon/SDCard/libsdcard.a $(CIRCLEHOME)/lib/net/libnet.a \
             $(CIRCLEHOME)/lib/sched/libsched.a \
 	   $(CIRCLEHOME)/lib/sound/libsound.a \
 	   $(CIRCLEHOME)/lib/usb/libusb.a \
