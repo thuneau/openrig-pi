@@ -1,6 +1,6 @@
-# OpenRig Pi v0.4 • hardware test
+# OpenRig Pi v0.4
 
-Pi 4B, Audient EVO 4, 48 kHz, 24-bit USB audio. Based on OpenRig v1.6.0 and Circle evo4 commit 1d425d1. This build needs a Pi test. The last hardware-tested local tag is v0.3-rig.
+Pi 4B, Audient EVO 4, 48 kHz, 24-bit USB audio. Based on OpenRig v1.6.0 and Circle evo4 commit 1d425d1. Hardware tested on the Pi 4B and EVO 4.
 
 ## Installation and listening
 
@@ -51,7 +51,7 @@ node rig.cjs 192.168.1.213 trial
 
 Wait for staged=1 before trial. The Pi writes only rigtest.img, closes it and compares it byte for byte. Trial requires a successful upload during this boot. It uses the [firmware tryboot flag](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#tryboot) and reboots once. Confirm TRIAL on HDMI and check status at the current DHCP address. Run node rig.cjs 192.168.1.213 rollback from a working trial or power cycle a failed trial to return to BASE. There is no automatic hang detection or permanent promotion. A new trial can be staged from a running trial. Normal startup always selects kernel8-rpi4.img. The SD recovery path for a broken BASE remains the laptop copy of v0.3.
 
-Build.ps1 runs test-remote.cjs against a loopback mock, including the actual kernel payload. Hardware verification still needs a BASE boot, a live control change, a same-image trial, rollback and a check of audio counters.
+Build.ps1 runs test-remote.cjs against a loopback mock, including the actual kernel payload. The Pi 4B passed a live plate mix change (24 to 23 and back), a 511,568-byte same-image upload with SD readback, a TRIAL boot, a signed bypass command and rollback to BASE. All sampled audio error counters were zero. The first unpaced upload disconnected before staging. The client now sends large requests in 1024-byte chunks with a short delay. If an upload disconnects, check status before retrying. A trial is temporary and both restarts interrupt audio.
 
 ## First test
 

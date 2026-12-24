@@ -47,7 +47,16 @@ function request(host,route,packet,port=80){
     })
     req.on('error',reject)
     req.setTimeout(45000,()=>req.destroy(Error('Timed out. Check Pi before retrying.')))
-    req.end(body)
+    // Pace large transfers for Circle's small TCP receive window.
+    if(!body || body.length<=1024) return req.end(body)
+    let offset=0
+    function sendNext(){
+      if(req.destroyed)return
+      if(offset+1024>=body.length)return req.end(body.subarray(offset))
+      req.write(body.subarray(offset,offset+1024),()=>setTimeout(sendNext,5))
+      offset+=1024
+    }
+    sendNext()
   })
 }
 async function run(host,cmd='status',arg,...extra){
