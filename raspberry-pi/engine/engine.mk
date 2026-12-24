@@ -7,13 +7,13 @@ ENGINE_DEP = $(ENGINE)/deps/tone3000-embedded
 # section() and optimize() place and tune code for the pedal's memories. Neither applies here.
 ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-strict-aliasing -fno-pie \
 	-fno-stack-protector -mno-outline-atomics -U_FORTIFY_SOURCE -ffunction-sections -fdata-sections \
-	-Wall -Wno-unused-function -Wno-attributes -DOPENRIG_PI=1 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 \
+	-Wall -Wno-unused-function -Wno-attributes -DOPENRIG_PI=1 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 -DNAM_A2FULL_MAX_BUFFER_SIZE=48 \
 	'-Dsection(x)=__unused__' '-Doptimize(x)=__unused__' \
 	-I$(ENGINE)/include -I$(ENGINE) -I$(ENGINE_FW) $(ENGINE_EXTRA)
 ENGINE_OBJ = $(addprefix $(ENGINE_OUT)/fw_,$(addsuffix .o,$(ENGINE_SRC))) \
-	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/default_capture.o \
+	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/pi_nam.o $(ENGINE_OUT)/nam_a2full.o $(ENGINE_OUT)/default_capture.o \
 	$(ENGINE_OUT)/nam_a2lite.o $(ENGINE_OUT)/namb_reader.o
-ENGINE_HDR = $(wildcard $(ENGINE_FW)/*.h $(ENGINE)/*.h) $(ENGINE)/engine.mk \
+ENGINE_HDR = $(wildcard $(ENGINE_FW)/*.h $(ENGINE)/*.h $(ENGINE_DEP)/engines/cortex-a76/*/*.h) $(ENGINE)/engine.mk \
 	$(ENGINE_DEP)/engines/cortex-m7/a2lite/nam_a2lite.h
 
 $(ENGINE_OUT)/librigengine.a: $(ENGINE_OBJ)
@@ -26,9 +26,16 @@ $(ENGINE_OUT)/fw_%.o: $(ENGINE_FW)/%.c $(ENGINE_HDR)
 $(ENGINE_OUT)/pi_%.o: $(ENGINE)/pi_%.c $(ENGINE_HDR)
 	@mkdir -p $(ENGINE_OUT)
 	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wextra -c -o $@ $<
-$(ENGINE_OUT)/default_capture.o: $(ENGINE)/default_capture.S $(ENGINE_DEP)/weights/a2lite.namb
+$(ENGINE_OUT)/default_capture.o: $(ENGINE)/default_capture.S $(ENGINE_DEP)/weights/a2lite.namb $(ENGINE_OUT)/capture.bin
 	@mkdir -p $(ENGINE_OUT)
-	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wa,-I$(ENGINE) -c -o $@ $<
+	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wa,-I$(ENGINE) '-DCAPTURE_BIN="$(ENGINE_OUT)/capture.bin"' -c -o $@ $<
+# An A2 .nam file to test with: make CAPTURE=file.nam. Without one, the factory presets stay.
+$(ENGINE_OUT)/capture.bin: $(CAPTURE) $(ENGINE)/nam2bin.py
+	@mkdir -p $(ENGINE_OUT)
+	@python3 $(ENGINE)/nam2bin.py $@ $(CAPTURE)
+$(ENGINE_OUT)/nam_a2full.o: $(ENGINE_DEP)/engines/cortex-a76/a2full/nam_a2full.c
+	@mkdir -p $(ENGINE_OUT)
+	@$(ENGINE_CC) $(ENGINE_CFLAGS) -ffast-math -DNAM_A2FULL_BLOCK_HINT=48 -c -o $@ $<
 # The vendor's recommended flags for its engine.
 $(ENGINE_OUT)/nam_a2lite.o: $(ENGINE_DEP)/engines/cortex-a76/a2lite/nam_a2lite.c
 	@mkdir -p $(ENGINE_OUT)

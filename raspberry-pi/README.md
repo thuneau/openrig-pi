@@ -1,6 +1,6 @@
-# OpenRig Pi v0.5.0 (trial)
+# OpenRig Pi v0.5.1 (trial)
 
-The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. **Not yet tested on a real Pi.** Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 adds A2-Full captures. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
 
 ## What changed
 
@@ -10,6 +10,14 @@ The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14)
 - The CPU runs at full speed (v0.4.1 never raised Circle's 600 MHz default). It slows down at 77 C until it is back at 68 C, and the screen says so.
 - Commands reach the engine through a queue, and only core 1 touches it.
 - **A** switches the NAM amp, **R** the reverb, **[** and **]** the reverb mix. The other keys are as before.
+
+## A2-Full captures
+
+An A2 `.nam` file holds two sizes of the same capture. The pedal can only run A2-Lite. The Pi runs either (`engine/pi_nam.c`). Give the build a capture and it puts the Full size on preset 1, the Lite size on preset 2 with otherwise equal settings, and the Full size through the ambient effects on preset 3:
+
+    ./build.sh ../../circle capture.nam
+
+Captures belong to their makers: keep them out of the repository.
 
 ## Not there yet
 

@@ -1,9 +1,12 @@
 #include "pi_engine.h"
 #include "pi_platform.h"
+#include "pi_nam_full.h"
+#include "preset_store.h"
 #include <string.h>
 #include "dsp.h"
 #include "hdr_adc.h"
 #include "looper.h"
+#include "out_route.h"
 
 #define PRESETS 4u
 #define SMOOTH  (1.0f / 480.0f) /* 10 ms */
@@ -25,6 +28,27 @@ static void fpu_setup(void) {
 #endif
 }
 
+/* The same capture in both sizes on presets 1 and 2, everything else equal. The capture holds its
+ * own cab, so the cab block is off. Preset 3 plays the Full size through the ambient effects. */
+static void test_capture_presets(void) {
+    static float full[PI_LITE_WEIGHTS];
+    static const char *const names[3] = { "HD30 Edge A2-FULL", "HD30 Edge A2-LITE", "HD30 FULL Ambient" };
+    pi_full_handle(full);
+    dsp_clear_slot(1);
+    for (int s = 0; s < 3; s++) {
+        const float *w = (s == 1) ? pi_capture_lite() : full;
+        (void)dsp_load_raw_weights_unit(s, 0, w, PI_LITE_WEIGHTS, names[s]);
+        dsp_set_slot_name(s, names[s]);
+        preset_store_slot(s)->base.fx[FX_CAB1].enabled = 0u;
+        preset_store_slot(s)->base.volume = 0.5f;
+        preset_store_slot(s)->base.route_mode = OR_NEW;
+        preset_store_slot(s)->base.gain = 0.5f;
+        preset_store_slot(s)->base.fx[FX_NAM1].p[0] = 64u;
+    }
+    (void)dsp_select_slot(0);
+    for (int k = 0; k < 100000 && dsp_background_step(); k++) {}
+}
+
 int pi_engine_init(void *pool, size_t bytes) {
     fpu_setup();
     memset(pool, 0, bytes);
@@ -37,6 +61,7 @@ int pi_engine_init(void *pool, size_t bytes) {
     dsp_set_fx_enable(FX_CAB1, 1u);
     dsp_save_params_to_slot(0);
     dsp_set_slot_name(0, "NAM + 4x12 V30");
+    if (pi_capture_lite()) test_capture_presets();
     st->bypass = 1u; /* start dry */
     g_level_now = (float)g_level * (1.0f / 32.0f);
     return 1;
@@ -92,7 +117,12 @@ void pi_engine_status(pi_status_t *o) {
     c |= g_level << 12;
     c |= (uint32_t)(st->fx[FX_REVERB].p[2] & 127u) << 17;
     o->control = c;
-    o->nam_ready = st->nam1_ready;
+    o->nam_ready = 0u;
+    if (st->nam1_ready) {
+        const preset_v2_t *ps = preset_store_slot(st->active_slot);
+        const capture_pool_slot_t *cap = ps ? preset_store_cap(ps->base.nam1_cap_idx) : 0;
+        o->nam_ready = (cap && pi_is_full_handle(cap->weights)) ? 2u : 1u;
+    }
     const char *n = dsp_slot_name(st->active_slot);
     unsigned i = 0;
     while (n && n[i] && i + 1u < PI_NAME_BYTES) { o->name[i] = n[i]; i++; }

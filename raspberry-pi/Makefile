@@ -1,6 +1,7 @@
 CIRCLEHOME ?= ../../../work/circle04
 ENGINE     = engine
 ENGINE_OUT = engine/build
+CAPTURE   ?=
 ENGINE_CC  = $(CC)
 ENGINE_AR  = $(AR)
 OBJS = main.o kernel.o vendor/monocypher.o vendor/monocypher-ed25519.o

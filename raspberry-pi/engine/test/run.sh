@@ -1,10 +1,15 @@
 #!/bin/sh
+# Usage: run.sh [capture.nam]
 # Builds the engine for the Pi 4's CPU and runs engine_test.c under qemu-aarch64 (about a minute).
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd); eng=$(cd "$dir/.." && pwd)
 out=${TMPDIR:-/tmp}/openrig-pi-engine-test; mkdir -p "$out"; p=${PREFIX64:-aarch64-linux-gnu-}
 printf 'all: $(ENGINE_OUT)/librigengine.a\ninclude $(ENGINE)/engine.mk\n' > "$out/Makefile"
-make -s -j"$(nproc)" -f "$out/Makefile" ENGINE="$eng" ENGINE_CC="${p}gcc" ENGINE_AR="${p}ar" ENGINE_OUT="$out/o" \
-    ENGINE_EXTRA=-DPI_USER_TEST all >/dev/null
-"${p}gcc" -O2 -static -no-pie -I"$eng" -o "$out/engine_test" "$dir/engine_test.c" "$out/o/librigengine.a" -lm
-exec qemu-aarch64 -cpu cortex-a72 "$out/engine_test" "$@"
+make -s -j"$(nproc)" -B -f "$out/Makefile" ENGINE="$eng" ENGINE_CC="${p}gcc" ENGINE_AR="${p}ar" ENGINE_OUT="$out/o" \
+    ENGINE_EXTRA=-DPI_USER_TEST CAPTURE="${1:-}" all >/dev/null
+inc="-I$eng/include -I$eng -I$eng/../../tonex-one/nam-a2/fw -DOPENRIG_PI=1 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 -DNAM_A2FULL_MAX_BUFFER_SIZE=48"
+"${p}gcc" -O2 -static -no-pie $inc -o "$out/engine_test" "$dir/engine_test.c" "$out/o/librigengine.a" -lm
+ref=$eng/deps/tone3000-embedded/reference
+"${p}gcc" -O2 -static -no-pie $inc "-DA2_REF=\"$ref/a2_reference.h\"" -o "$out/nam_test" "$dir/nam_test.c" "$ref/a2_reference.c" "$out/o/librigengine.a" -lm
+qemu-aarch64 -cpu cortex-a72 "$out/nam_test"
+exec qemu-aarch64 -cpu cortex-a72 "$out/engine_test"

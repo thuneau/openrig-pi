@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pi_engine.h"
+#include "pi_nam_full.h"
+#include "preset_store.h"
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL " __VA_ARGS__); printf("\n"); } } while (0)
@@ -60,8 +62,17 @@ int main(int argc, char **argv) {
     CHECK(pi_engine_init(pool, PI_POOL_BYTES) == 1, "engine did not start");
     pi_status_t st; stats_t s;
     pi_engine_status(&st);
-    CHECK(st.nam_ready == 1, "NAM capture not loaded");
+    CHECK(st.nam_ready != 0, "NAM capture not loaded");
     CHECK((st.control & (1u << 10)) != 0, "must start in bypass");
+
+    if (pi_capture_lite()) { /* presets 1 and 2: equal but for the capture and the name */
+        preset_v2_t a = *preset_store_slot(0), b = *preset_store_slot(1);
+        CHECK(!memcmp(a.base.fx, b.base.fx, sizeof a.base.fx) && !memcmp(a.base.chain_order, b.base.chain_order, sizeof a.base.chain_order) &&
+              a.base.gain == b.base.gain && a.base.volume == b.base.volume && a.base.bass == b.base.bass && a.base.mid == b.base.mid &&
+              a.base.treble == b.base.treble && a.base.route_mode == b.base.route_mode && !memcmp(&a.fx_tone, &b.fx_tone,
+              offsetof(preset_v2_t, crc32) - offsetof(preset_v2_t, fx_tone)), "presets 1 and 2 are not set up alike");
+        CHECK(!a.base.fx[FX_CAB1].enabled && !a.base.fx[FX_CAB2].enabled, "cab block on");
+    }
 
     /* Bypass at level 8 is the dry input at quarter level, on both sides. */
     int32_t in[48], out[96];
@@ -82,7 +93,8 @@ int main(int argc, char **argv) {
         CHECK(s.step < 0.2f, "preset %u: jump of %.3f while switching", p, s.step);
         run(SEC(3), 0, &s, f);
         pi_engine_status(&st);
-        printf("preset %u  %-19s  rms %6.1f dBFS  peak %.3f  blocks %02x\n", p, st.name, s.sum, s.peak, st.control & 0xffu);
+        printf("preset %u  %-19s  %s  rms %6.1f dBFS  peak %.3f  blocks %02x\n", p, st.name, st.nam_ready == 2 ? "Full" : "Lite", s.sum, s.peak, st.control & 0xffu);
+        if (pi_capture_lite()) CHECK(st.nam_ready == (p == 1 || p == 3 ? 2u : 1u), "preset %u plays the wrong size", p);
         CHECK(((st.control >> 8) & 3u) == p - 1u, "preset %u not active", p);
         CHECK(!(st.control & (1u << 10)), "preset %u still bypassed", p);
         CHECK(s.sum > -60.0 && s.sum < -8.0, "preset %u level %.1f", p, s.sum);

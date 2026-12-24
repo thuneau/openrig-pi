@@ -7,7 +7,6 @@
 #include "qspi_ro.h"
 #include "sdram.h"
 #include "usb_dev.h"
-#include "nam_loader.h"
 
 /* ---- memory: one bump pool, like the pedal's external RAM ---- */
 static uint8_t *g_bump, *g_end;
@@ -65,7 +64,3 @@ uint32_t qspi_crc32_update(uint32_t s, const uint8_t *d, uint32_t len) {
     return s;
 }
 uint32_t qspi_crc32(const uint8_t *d, uint32_t len) { return ~qspi_crc32_update(0xFFFFFFFFu, d, len); }
-
-int nam_loader_load(nam_a2lite_weights_t *dst, const float *weights, int num_weights) {
-    return nam_a2lite_load_weights(dst, weights, num_weights);
-}

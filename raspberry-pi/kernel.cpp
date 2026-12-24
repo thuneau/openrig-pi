@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char Version[] = "0.5.0";
+static const char Version[] = "0.5.1";
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
@@ -402,7 +402,7 @@ TShutdownMode CKernel::Run ()
 		CString page;
 		page.Format("\033[1;1HOPENRIG PI   v%s %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
 			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
-			"1 NAM + cab   2 Lead   3 Ambient   4 Crunch   (OpenRig factory presets)\033[K\n"
+			"1-4 presets   NAM size now: %s\033[K\n"
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
 			" IN [%s] %s\033[K\nOUT [%s] %s\033[K\n"
@@ -410,7 +410,8 @@ TShutdownMode CKernel::Run ()
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
 			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u   CPU %u MHz %u C%s\033[K\n"
 			"%s%s\033[K",
-			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,idx+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
+			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,idx+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
+			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
