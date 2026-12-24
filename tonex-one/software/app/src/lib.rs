@@ -17,6 +17,7 @@ mod key_map;
 mod mic_permission;
 mod midi_surface;
 mod pedal_session;
+mod pi_window;
 mod sdp;
 mod starter_pack;
 mod tone3000;

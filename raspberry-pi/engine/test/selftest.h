@@ -60,3 +60,85 @@ static TShutdownMode SelfTest (CLogger *log,CScheduler *scheduler)
 	log->Write("selftest",LogNotice,fails?"FAILED %u":"PASSED, %u failures",fails);
 	return ShutdownHalt;
 }
+
+#ifdef RIG_NETTEST // test/nettest.sh: the app's connection on the emulated Pi's network, with a tone playing
+#include <circle/memio.h>
+#include <circle/netdevice.h>
+#include <circle/macaddress.h>
+// Circle's USB network driver finds nothing to talk to in current QEMU, so frames go over the
+// emulated second serial port (SLIP framing) to netcable.py.
+class SerialNet final : public CNetDevice
+{
+public:
+	SerialNet ()
+	{
+		static const u8 address[]={2,0,0,0,0,0x64};
+		mac.Set(address);
+		write32(ARM_AUX_ENABLE,1);write32(ARM_AUX_BASE+0x4C,3);write32(ARM_AUX_BASE+0x60,3);
+		AddNetDevice();
+	}
+	const CMACAddress *GetMACAddress () const override {return &mac;}
+	boolean SetMulticastFilter (const u8 [][MAC_ADDRESS_SIZE]) override {return TRUE;}
+	boolean SendFrame (const void *p,unsigned n) override
+	{
+		const u8 *d=(const u8 *)p;
+		while(n--) {
+			if(*d==0xC0) {Put(0xDB);Put(0xDC);} else if(*d==0xDB) {Put(0xDB);Put(0xDD);} else Put(*d);
+			d++;
+		}
+		Put(0xC0);
+		return TRUE;
+	}
+	boolean ReceiveFrame (void *p,unsigned *n) override
+	{
+		for(unsigned idle=0;idle<50;)
+		{
+			if(!(read32(ARM_AUX_BASE+0x54)&1)) {idle++;continue;}
+			idle=0;
+			u8 b=(u8)read32(ARM_AUX_BASE+0x40);
+			if(b==0xC0)
+			{
+				unsigned len=got;
+				got=0;escaped=false;
+				if(len<14 || len>FRAME_BUFFER_SIZE) continue;
+				memcpy(p,frame,len);*n=len;
+				return TRUE;
+			}
+			if(b==0xDB) {escaped=true;continue;}
+			if(escaped) {b=b==0xDC?0xC0:0xDB;escaped=false;}
+			if(got<sizeof frame) frame[got++]=b;
+		}
+		return FALSE;
+	}
+private:
+	void Put (u8 b) {while(!(read32(ARM_AUX_BASE+0x54)&0x20)) {} write32(ARM_AUX_BASE+0x40,b);}
+	CMACAddress mac;
+	u8 frame[FRAME_BUFFER_SIZE];
+	unsigned got=0;
+	bool escaped=false;
+};
+static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *net,bool online)
+{
+	if(!online) {log->Write("nettest",LogError,"FAILED: no network");return ShutdownHalt;}
+	while(!net->IsRunning()) scheduler->MsSleep(50);
+	new Web(net);new Link::Service;new Link::Listener(net);
+	log->Write("nettest",LogNotice,"listening, DSP load is not real time here");
+	pi_set_celsius(41);
+	unsigned h=0,write=0;
+	bool was=false;
+	for(unsigned n=0;;n++)
+	{
+		for(unsigned i=0;i<48;i++,h++)
+		{
+			audio.slots[write/48].in[write%48]=((h/109)&1)?1000000:-1000000;
+			write=(write+1)%768;
+		}
+		Store(audio.head,h);
+		asm volatile("dsb ishst\nsev" ::: "memory");
+		while(h-Load(audio.done)>=48) scheduler->Yield();
+		scheduler->Yield();
+		if(Link::connected!=was) {was=Link::connected;log->Write("nettest",LogNotice,was?"app connected":"app gone");}
+		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u",n,s.slot,s.name,s.nam_ready);}
+	}
+}
+#endif

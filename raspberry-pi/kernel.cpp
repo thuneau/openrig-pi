@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char Version[] = "0.5.1";
+static const char Version[] = "0.6.0";
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
@@ -311,6 +311,8 @@ public:
 };
 static_assert(sizeof site<8192,"dashboard too large");
 
+#include "link.h"
+
 #ifdef RIG_SELFTEST // test/selftest.sh: emulated Pi, no USB. Core 0 plays the USB side.
 #include "engine/test/selftest.h"
 #endif
@@ -323,8 +325,14 @@ TShutdownMode CKernel::Run ()
     Evo::Init(m_DeviceNameService);
 	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
 	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
+#ifdef RIG_NETTEST
+	static const u8 ip4[]={10,99,0,2},mask4[]={255,255,255,0},gate4[]={10,99,0,1};
+	new SerialNet;
+	auto net=new CNetSubSystem(ip4,mask4,gate4,gate4,"openrig-pi");
+#else
 	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
-	#ifdef RIG_SELFTEST
+#endif
+	#if defined RIG_SELFTEST && !defined RIG_NETTEST
 	bool online=false,serving=false; (void)serving;
 #else
 	bool online=net->Initialize(FALSE),serving=false;
@@ -332,12 +340,17 @@ TShutdownMode CKernel::Run ()
 	// Circle leaves the Pi 4 at its lowest clock (600 MHz) unless asked.
 	auto speed=new CCPUThrottle(CPUSpeedMaximum);
 	m_Logger.Write(FromKernel,LogNotice,"CPU %u MHz",speed->GetClockRate()/1000000);
+	TPropertyTagSerial serial={};
+	CBcmPropertyTags tags;
+	if(tags.GetTag(PROPTAG_GET_BOARD_SERIAL,&serial,sizeof serial)) pi_set_serial(serial.Serial[1],serial.Serial[0]);
 	auto raw=reinterpret_cast<uintptr>(new u8[PI_POOL_BYTES+64]);
 	auto engine=new Engine(reinterpret_cast<void *>((raw+63)&~uintptr(63)));
 	if(!engine->Initialize()) {m_Logger.Write(FromKernel,LogError,"Core start failed");return ShutdownHalt;}
 	for(unsigned i=0;i<100 && !Load(engine->state);i++) m_Scheduler.MsSleep(100);
 	if(Load(engine->state)!=1) {m_Logger.Write(FromKernel,LogError,"OpenRig engine did not start");return ShutdownHalt;}
-#ifdef RIG_SELFTEST
+#ifdef RIG_NETTEST
+	return NetTest(&m_Logger,&m_Scheduler,net,online);
+#elif defined RIG_SELFTEST
 	return SelfTest(&m_Logger,&m_Scheduler);
 #endif
 	auto monitor=new Monitor;
@@ -363,18 +376,19 @@ TShutdownMode CKernel::Run ()
 		CString ip;
 		if(online && net->IsRunning())
 		{
-			if(!serving){new Web(net);serving=true;}
+			if(!serving){new Web(net);new Link::Service;new Link::Listener(net);serving=true;}
 			net->GetConfig()->GetIPAddress()->Format(&ip);
 		}
 		if(ticks++%20==0) // every 2 s. Slow down well before the firmware would (80 C).
 		{
 			mhz=speed->GetClockRate()/1000000;
 			celsius=speed->GetTemperature();
+			pi_set_celsius(celsius);
 			if(!hot && celsius>=77) { hot=true;speed->SetSpeed(CPUSpeedLow,FALSE); }
 			else if(hot && celsius<=68) { hot=false;speed->SetSpeed(CPUSpeedMaximum,FALSE); }
 		}
 		const pi_status_t st=Status();
-		unsigned c=st.control,idx=(c>>8)&3;
+		unsigned c=st.control;
 		unsigned pi=__atomic_exchange_n(&audio.inPeak,0,__ATOMIC_RELAXED);
 		unsigned po=__atomic_exchange_n(&audio.outPeak,0,__ATOMIC_RELAXED);
 		char in[25],out[25];Bar(in,pi);Bar(out,po);
@@ -393,10 +407,10 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
-			mhz,celsius,st.nam_ready);
+			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
@@ -409,13 +423,15 @@ TShutdownMode CKernel::Run ()
 			"RX %u  TX %u  FIFO %u frames\033[K\n"
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
 			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u   CPU %u MHz %u C%s\033[K\n"
-			"%s%s\033[K",
-			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,idx+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
+			"%s%s\033[K\n"
+			"OpenRig app  %s  %s\033[K",
+			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
-			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"));
+			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
+			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected");
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
 	m_Logger.SetNewTarget(logTarget);

@@ -32,6 +32,9 @@ pub enum Board {
     ToneXPedal,
     /// ToneX One+ (id 3): reserved, no firmware yet.
     ToneXOnePlus,
+    /// The pedal's engine on a Raspberry Pi (id 64, `raspberry-pi/`): over the network ([`crate::net`]),
+    /// keeps nothing over power-off yet, plays A2-Full captures.
+    Pi,
     /// An id this app doesn't know (a newer firmware's board): treated as RAM-only.
     Other(u8),
 }
@@ -46,6 +49,7 @@ impl Board {
             None | Some(1) => Board::ToneXOne,
             Some(2) => Board::ToneXPedal,
             Some(3) => Board::ToneXOnePlus,
+            Some(64) => Board::Pi,
             Some(n) => Board::Other(n),
         }
     }
@@ -56,6 +60,7 @@ impl Board {
             Board::ToneXOne => "ToneX One",
             Board::ToneXPedal => "ToneX Pedal",
             Board::ToneXOnePlus => "ToneX One+",
+            Board::Pi => "Raspberry Pi",
             Board::Other(_) => "ToneX",
         }
     }
@@ -69,7 +74,7 @@ impl Board {
             // A ToneX One test build (the hardware check, pedal.8) is for RAM only.
             Board::ToneXOne => board_build == 0,
             Board::ToneXPedal => board_build == 0 || board_build >= 6,
-            Board::ToneXOnePlus | Board::Other(_) => false,
+            Board::ToneXOnePlus | Board::Pi | Board::Other(_) => false,
         }
     }
 
@@ -89,7 +94,7 @@ impl Board {
         match self {
             Board::ToneXOne => true,
             Board::ToneXPedal => board_build == 0 || board_build >= 2,
-            Board::ToneXOnePlus | Board::Other(_) => false,
+            Board::ToneXOnePlus | Board::Pi | Board::Other(_) => false,
         }
     }
 
@@ -99,6 +104,7 @@ impl Board {
             Board::ToneXOne => "tonex_one",
             Board::ToneXPedal => "tonex_pedal",
             Board::ToneXOnePlus => "tonex_one_plus",
+            Board::Pi => "raspberry_pi",
             Board::Other(_) => "tonex",
         }
     }
@@ -247,6 +253,8 @@ pub use crate::tonex_proto::{decode_slot_u14, encode_slot_u14, wrap_slot_ext};
 /// [`TonexMidi::connect_nth`]'s error when there is no `nth` pedal (none at all for 0).
 pub const NO_SUCH_PEDAL: &str = "OpenRig pedal MIDI input not found";
 pub const A2LITE_WEIGHT_COUNT: usize = 1871;
+/// The larger size of the same capture (8 channels). Only a Raspberry Pi plays it.
+pub const A2FULL_WEIGHT_COUNT: usize = 12146;
 /// The app's own MIDI client names for the pedal connection (ALSA lists them as ports too).
 pub const MIDI_IN_CLIENT: &str = "pod-tonex-in";
 pub const MIDI_OUT_CLIENT: &str = "pod-tonex-out";
@@ -2956,6 +2964,8 @@ pub struct TonexFsHoldCfg {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum TonexEvent {
+    /// A Raspberry Pi took an A2-Full capture (0), or not: 1 damaged on the way, 2 no room.
+    PiFullStored(u8),
     Telemetry(TonexTelemetry),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
     /// audio chip answered, so it runs on the pedal it was built for. `false` = the wrong pedal for
@@ -3605,6 +3615,9 @@ pub struct TonexMidi {
     redeclare_tx: SharedTx,
     /// True when talking to the pedal over a Bluetooth LE MIDI transport (beta).
     is_ble: bool,
+    is_pi: bool,
+    /// A2-Full captures this Pi already has from us, by CRC.
+    full_sent: std::collections::HashSet<u32>,
 }
 
 impl Drop for TonexMidi {
@@ -3742,6 +3755,13 @@ impl TonexMidi {
         Self::ports_via_key(backend, &in_key, &out_key, port_name, waker, editor_name, false)
     }
 
+    /// Opens OpenRig on a Raspberry Pi at `address` ([`crate::net::parse_address`]). Blocks while
+    /// connecting: off the UI thread.
+    pub fn ports_pi(address: &str, waker: Waker, editor_name: &str) -> Result<PedalPorts> {
+        let mut net = crate::net::Net::connect(address).map_err(|e| anyhow!("no Raspberry Pi answered at {address} ({e})"))?;
+        Self::ports_via_key(&mut net, "net", "net", Board::Pi.usb_name().into(), waker, editor_name, false)
+    }
+
     /// Opens a specific input/output port pair by `openrig_midi::Backend` key (for example a
     /// BLE-MIDI bridge port `ble:<id>`). When `is_ble` is `true`, SysEx frames of 32 bytes or
     /// longer are paced by 12 ms on the TX thread so wireless GATT queues do not drop bulk packets.
@@ -3796,7 +3816,9 @@ impl TonexMidi {
         opening: [Vec<u8>; 2],
         is_ble: bool,
     ) -> Self {
-        let mut dev = TonexMidi { port_name, input, output, events, fw: PedalFw::CURRENT, redeclare_tx, is_ble };
+        let is_pi = port_name == Board::Pi.usb_name();
+        let mut dev =
+            TonexMidi { port_name, input, output, events, fw: PedalFw::CURRENT, redeclare_tx, is_ble, is_pi, full_sent: Default::default() };
         for m in &opening {
             let _ = dev.output.send(m);
         }
@@ -3822,6 +3844,41 @@ impl TonexMidi {
     /// True when this session runs over a Bluetooth LE MIDI transport (beta).
     pub fn is_ble_transport(&self) -> bool {
         self.is_ble
+    }
+
+    /// True for OpenRig on a Raspberry Pi: it plays A2-Full captures as well as A2-Lite.
+    pub fn plays_a2_full(&self) -> bool {
+        self.is_pi
+    }
+
+    /// Sends A2-Full weights to the Pi (once per connection) and returns their handle: 1,871 floats
+    /// that load like an A2-Lite capture and stand for the Full one there (`raspberry-pi/engine/pi_nam.c`).
+    fn store_full(&mut self, weights: &[f32]) -> Result<Vec<f32>> {
+        if !self.is_pi {
+            bail!("only a Raspberry Pi plays A2-Full captures");
+        }
+        let raw: Vec<u8> = weights.iter().flat_map(|w| if w.is_finite() { *w } else { 0.0 }.to_le_bytes()).collect();
+        let crc = full_crc32(&raw);
+        if !self.full_sent.contains(&crc) {
+            const CHUNK_RAW: usize = 168;
+            for (idx, chunk) in raw.chunks(CHUNK_RAW).enumerate() {
+                let off = idx * CHUNK_RAW;
+                let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 1, (off & 0x7F) as u8, ((off >> 7) & 0x7F) as u8, ((off >> 14) & 0x7F) as u8];
+                pack_7bit_into(chunk, &mut m);
+                m.push(0xF7);
+                self.output.send(&m)?;
+                if idx % CHUNKS_PER_BARRIER == CHUNKS_PER_BARRIER - 1 {
+                    self.output.barrier()?;
+                }
+            }
+            let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 2];
+            m.extend((0..5).map(|i| ((crc >> (7 * i)) & 0x7F) as u8));
+            m.push(0xF7);
+            self.output.send(&m)?;
+            self.output.barrier()?;
+            self.full_sent.insert(crc);
+        }
+        Ok(full_handle(crc))
     }
 
     pub fn poll(&self) -> Option<TonexEvent> {
@@ -4996,6 +5053,13 @@ impl TonexMidi {
         level: Option<u8>,
         silent: bool,
     ) -> Result<()> {
+        let handle;
+        let weights = if weights.len() == A2FULL_WEIGHT_COUNT {
+            handle = self.store_full(weights)?;
+            &handle[..]
+        } else {
+            weights
+        };
         if weights.len() != A2LITE_WEIGHT_COUNT {
             bail!("expected {A2LITE_WEIGHT_COUNT} A2-Lite weights, got {}", weights.len());
         }
@@ -5828,6 +5892,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
     if bytes.len() >= 7 && bytes[0] == 0xF0 && bytes[1] == 0x7D && bytes[2] == 0x4E && bytes[3] == 0x32 {
         let cmd = bytes[4];
         match cmd {
+            0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
             SYSEX_REPORT_PARAM if bytes.len() >= 8 => {
                 return Some(TonexEvent::Param { id: bytes[5] & 0x7F, value: bytes[6] & 0x7F });
             }
@@ -6507,11 +6572,41 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
 pub struct ExtractedNam {
     pub name: String,
     pub weights: Vec<f32>,
+    /// The A2-Full weights of the same capture, when the file has them.
+    pub full: Option<Vec<f32>>,
     pub loudness_db: Option<f32>,
     pub input_level_dbu: Option<f32>,
     pub output_level_dbu: Option<f32>,
     /// The rate the capture was trained at, when the file says. The pedal runs NAM at 48 kHz.
     pub sample_rate: Option<f32>,
+}
+
+impl ExtractedNam {
+    /// The size to send: A2-Full where the device plays it (`full_ok`) and the user didn't pick Lite.
+    pub fn weights_for(&self, full_ok: bool, lite: bool) -> &[f32] {
+        self.full.as_deref().filter(|_| full_ok && !lite).unwrap_or(&self.weights)
+    }
+}
+
+/// CRC-32 (IEEE), as the Pi names a Full capture by.
+fn full_crc32(d: &[u8]) -> u32 {
+    !d.iter().fold(0xFFFF_FFFFu32, |s, &b| (0..8).fold(s ^ b as u32, |s, _| (s >> 1) ^ (0xEDB8_8320 & (s & 1).wrapping_neg())))
+}
+
+const FULL_HANDLE_MARK: u32 = 0x4C4C_5546; // "FULL"
+
+fn full_handle(crc: u32) -> Vec<f32> {
+    let mut w = vec![0.0; A2LITE_WEIGHT_COUNT];
+    w[0] = f32::from_bits(FULL_HANDLE_MARK);
+    w[1] = (crc >> 16) as f32;
+    w[2] = (crc & 0xFFFF) as f32;
+    w[3] = A2FULL_WEIGHT_COUNT as f32;
+    w
+}
+
+/// Weights read back from a Pi that only stand for an A2-Full capture.
+pub fn is_full_handle(w: &[f32]) -> bool {
+    w.len() == A2LITE_WEIGHT_COUNT && w[0].to_bits() == FULL_HANDLE_MARK && w[3] == A2FULL_WEIGHT_COUNT as f32
 }
 
 /// Extracts the 1,871 float32 NAM A2-Lite weights + optional loudness/calibration metadata
@@ -6538,11 +6633,13 @@ pub fn extract_a2lite_with_meta(path: &Path) -> Result<ExtractedNam> {
     let input_level_dbu = meta.and_then(|m| m.get("input_level_dbu")).and_then(|v| v.as_f64()).map(|v| v as f32);
     let output_level_dbu = meta.and_then(|m| m.get("output_level_dbu")).and_then(|v| v.as_f64()).map(|v| v as f32);
 
+    let full = find_a2_in_json(&root, None, A2FULL_WEIGHT_COUNT, A2FULL_CHANNELS).ok().flatten().map(|(w, _)| w);
     let found = find_a2lite_in_json(&root, None).map_err(|why| anyhow!("{} can't be loaded: {why}", path.display()))?;
     if let Some((weights, sample_rate)) = found {
         return Ok(ExtractedNam {
             name: meta_name,
             weights,
+            full,
             loudness_db,
             input_level_dbu,
             output_level_dbu,
@@ -7016,6 +7113,7 @@ pub fn extract_wav_ir_full(path: &Path) -> Result<WavIr> {
 const A2LITE_DILATIONS: [i64; 23] = [1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239];
 const A2LITE_KERNEL_SIZES: [i64; 23] = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6];
 const A2LITE_CHANNELS: i64 = 3;
+const A2FULL_CHANNELS: i64 = 8;
 const A2LITE_HEAD_KERNEL: i64 = 16;
 
 /// A sample rate as files store it: nam2namb writes -1 when the .nam has none.
@@ -7039,7 +7137,7 @@ fn is_a2lite_activation(a: &Value) -> bool {
 /// Checks a .nam WaveNet's config against the engine's fixed layout, as namb_check_a2lite does
 /// for .namb. The layer array, its channels and dilations must be there; the other keys,
 /// which older exports may lack, are checked when present.
-fn check_a2lite_config(model: &Value) -> std::result::Result<(), String> {
+fn check_a2_config(model: &Value, channels: i64) -> std::result::Result<(), String> {
     let wrong = |what: &str| Err(format!("it doesn't match the NAM A2-Lite layout the pedal runs ({what})"));
     let Some(layers) = model.get("config").and_then(|c| c.get("layers")).and_then(Value::as_array) else {
         return wrong("layer config");
@@ -7052,7 +7150,7 @@ fn check_a2lite_config(model: &Value) -> std::result::Result<(), String> {
     if int("input_size").is_some_and(|n| n != 1) {
         return wrong("input size");
     }
-    if int("channels") != Some(A2LITE_CHANNELS) || int("bottleneck").is_some_and(|n| n != A2LITE_CHANNELS) {
+    if int("channels") != Some(channels) || int("bottleneck").is_some_and(|n| n != channels) {
         return wrong("channel count");
     }
     if ints("dilations") != Some(A2LITE_DILATIONS.iter().map(|&d| Some(d)).collect()) {
@@ -7097,16 +7195,21 @@ type FoundA2lite = (Vec<f32>, Option<f32>);
 /// with its sample rate. `Ok(None)`: no 1,871-weight WaveNet. `Err`: one that the pedal's
 /// engine can't run as it is.
 fn find_a2lite_in_json(v: &Value, outer_sample_rate: Option<f64>) -> std::result::Result<Option<FoundA2lite>, String> {
+    find_a2_in_json(v, outer_sample_rate, A2LITE_WEIGHT_COUNT, A2LITE_CHANNELS)
+}
+
+/// [`find_a2lite_in_json`] for either size: A2-Full differs in its channels only.
+fn find_a2_in_json(v: &Value, outer_sample_rate: Option<f64>, count: usize, channels: i64) -> std::result::Result<Option<FoundA2lite>, String> {
     let sample_rate = v.get("sample_rate").and_then(Value::as_f64).or(outer_sample_rate);
     let Some(arch) = v.get("architecture").and_then(|a| a.as_str()) else {
         return Ok(None);
     };
     if arch == "WaveNet" {
-        let Some(arr) = v.get("weights").and_then(|w| w.as_array()).filter(|a| a.len() == A2LITE_WEIGHT_COUNT) else {
+        let Some(arr) = v.get("weights").and_then(|w| w.as_array()).filter(|a| a.len() == count) else {
             return Ok(None);
         };
-        check_a2lite_config(v)?;
-        let mut out = Vec::with_capacity(A2LITE_WEIGHT_COUNT);
+        check_a2_config(v, channels)?;
+        let mut out = Vec::with_capacity(count);
         for x in arr {
             let Some(f) = x.as_f64() else { return Ok(None) };
             let f32_w = f as f32;
@@ -7124,7 +7227,7 @@ fn find_a2lite_in_json(v: &Value, outer_sample_rate: Option<f64>) -> std::result
             if let Some(list) = cfg.get(key).and_then(|m| m.as_array()) {
                 for item in list {
                     let candidate = item.get("model").unwrap_or(item);
-                    match find_a2lite_in_json(candidate, sample_rate) {
+                    match find_a2_in_json(candidate, sample_rate, count, channels) {
                         Ok(Some(w)) => return Ok(Some(w)),
                         Ok(None) => {}
                         Err(e) => {
@@ -7306,6 +7409,7 @@ pub fn parse_namb(bytes: &[u8], name: String) -> Result<ExtractedNam> {
     let meta = |flag: u8, off: usize| (flags & flag != 0).then(|| f64_at(off)).flatten().map(|v| v as f32);
     Ok(ExtractedNam {
         name,
+        full: None,
         weights,
         loudness_db: meta(META_HAS_LOUDNESS, 44),
         input_level_dbu: meta(META_HAS_INPUT_LEVEL, 52),

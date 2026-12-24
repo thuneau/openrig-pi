@@ -22,8 +22,9 @@ enum {
 };
 
 typedef struct {
-    uint32_t control;             /* bits 0-7 blocks, 8-9 preset, 10 bypass, 12-16 level, 17-23 reverb mix */
+    uint32_t control;             /* bits 0-7 blocks, 8-9 preset (low bits), 10 bypass, 12-16 level, 17-23 reverb mix */
     uint32_t nam_ready;           /* NAM 1: 0 = no capture, 1 = A2-Lite, 2 = A2-Full */
+    uint32_t slot;                /* 0-149 */
     char     name[PI_NAME_BYTES]; /* the preset's own name */
 } pi_status_t;
 

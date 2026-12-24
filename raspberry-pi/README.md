@@ -1,19 +1,31 @@
-# OpenRig Pi v0.5.1 (trial)
+# OpenRig Pi v0.6.0 (trial)
 
-The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 adds A2-Full captures. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
 
 ## What changed
 
-- `engine/` runs the pedal's firmware files unchanged, apart from three edits guarded by `OPENRIG_PI` (`board.h`, `dsp.h`, `fx.c`). Pedal builds are not affected.
+- `engine/` runs the pedal's firmware files unchanged, apart from edits guarded by `OPENRIG_PI` (`board.h`, `dsp.h`, `fx.c`, `chip_uid.h`, `main.c`). Pedal builds are not affected.
 - NAM captures run on TONE3000's AArch64 engine (`engine/deps`, MIT).
 - Presets 1 to 4 are the pedal's factory presets on its factory capture. Preset 1 also switches on the built-in 4x12 V30 cab.
 - The CPU runs at full speed (v0.4.1 never raised Circle's 600 MHz default). It slows down at 77 C until it is back at 68 C, and the screen says so.
 - Commands reach the engine through a queue, and only core 1 touches it.
 - **A** switches the NAM amp, **R** the reverb, **[** and **]** the reverb mix. The other keys are as before.
 
+## The OpenRig app
+
+`tonex-one/software` is the same app for the pedal and the Pi. `--pi`, `--pi <address>` or a program file whose name starts with `OpenRig-Pi` opens it for a Pi: it asks for the address on the Pi's screen, keeps its setlists in its own folder (`pedals/raspberry-pi`) and never looks at USB.
+
+- The Pi listens on TCP port 5504 (`link.h`) and speaks the pedal's own SysEx protocol as a plain stream. `engine/pi_main.c` includes the pedal's `main.c` whole and stands in for its hardware. One app at a time: a new connection takes over.
+- There is no login on this port: anyone on the same network can change sounds. Uploading a new program still needs your key.
+- Commands for the pedal's flash, update mode and test probes are refused.
+- Command 0x5D is the Pi's own: what it can do, and A2-Full weights (`pi_main.c`).
+- Presets live in memory: the app's setlist is the copy that lasts. "Push" sends it again after a restart.
+
 ## A2-Full captures
 
-An A2 `.nam` file holds two sizes of the same capture. The pedal can only run A2-Lite. The Pi runs either (`engine/pi_nam.c`). Give the build a capture and it puts the Full size on preset 1, the Lite size on preset 2 with otherwise equal settings, and the Full size through the ambient effects on preset 3:
+An A2 `.nam` file holds two sizes of the same capture. The pedal can only run A2-Lite. The Pi runs either (`engine/pi_nam.c`). The app sends A2-Full unless the NAM block is set to A2-Lite; the choice is kept in the preset. Lite saves CPU, not latency.
+
+Give the build a capture and it puts the Full size on preset 1, the Lite size on preset 2 with otherwise equal settings, and the Full size through the ambient effects on preset 3:
 
     ./build.sh ../../circle capture.nam
 
@@ -21,13 +33,16 @@ Captures belong to their makers: keep them out of the repository.
 
 ## Not there yet
 
-The real OpenRig app cannot connect. `OpenRig-Pi.exe` (v0.4.1) refuses this version: use the keyboard, `rig.cjs` or the browser page. Nothing is saved: presets are the factory ones after each start. Your own captures and IRs cannot be loaded yet.
+WiFi, saving on the SD card, lower latency, more than 14 blocks, more reverbs (algorithmic and IR) and time-based effects. An A2-Full capture can't be read back from the Pi into the app.
 
 ## Build and test (Linux)
 
     ./build.sh ../../circle            # kernel8-rpi4.img
     ./engine/test/run.sh               # the engine under emulation: sound, switching, silence
     ./engine/test/selftest.sh          # boots the kernel on an emulated Pi 3
+    sudo ./engine/test/nettest.sh      # the same with a network: the app can connect to 10.99.0.2
+
+`engine/test/pi_host.c` is the engine and its connection as a Linux program. `app/src/tonex/pi_link_test.rs` runs the real app against either.
 
 Emulation checks behaviour, never speed. Read the CPU load on the Pi: "DSP" is the share of each 1 ms block, "Max" the longest block.
 
@@ -108,12 +123,6 @@ The profile covers both input gains, direct monitor blend (127 means computer on
 A trial reverts to the normal kernel on the next ordinary reboot. v0.4 BASE ignores these profiles. Install v0.4.1 as the normal image to recall after a cold start. Preserve v0.4 as a backup. Never interrupt SD writes.
 
 USB references for the independent implementation include [OpenEvo](https://github.com/saikhurana98/OpenEvo/blob/HEAD/PROTOCOL.md) and [audient-evo-py](https://github.com/vanzaho/audient-evo-py/blob/HEAD/evo/controller.py).
-
-## Desktop Pi mode
-
-The OpenRig 1.6 desktop binary accepts --pi followed by an IPv4 address. Without that option the existing ToneX mode starts. Pi mode uses the OpenRig shared preset rows, signal flow, inspector, meters and theme. Select a preset to load its defaults. Click a colored power dot to toggle a block or a tile to inspect it. Select Studio plate for mix and OUT for rig level. The meters and effect states follow the Pi. EVO readings are snapshots. There is no custom preset storage, block reordering or general parameter editing yet.
-
-Build-Editor.ps1 uses the local Cargo 1.88, Windows GNU toolchain (WinLibs GCC 16.2), and locked dependency cache. On a fresh workspace run cargo fetch --locked --target x86_64-pc-windows-gnu with the software workspace manifest and the same CARGO_HOME first. The debug build requires the source tree at its build location, Node and the owner's local key. A background worker exchanges JSON with editor.cjs through private process pipes. It does not open a network listener. Do not distribute your key.
 
 ## Local build
 

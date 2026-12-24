@@ -113,7 +113,11 @@ pub fn show(
                         if narrow {
                             format!("{pedal} offline")
                         } else {
-                            format!("{pedal} not connected (plug in via USB-C)")
+                            if crate::window_pedal::is_pi() {
+                                format!("{pedal} not connected")
+                            } else {
+                                format!("{pedal} not connected (plug in via USB-C)")
+                            }
                         }
                     });
                 ui.label(small(fw));

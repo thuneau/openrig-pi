@@ -1,0 +1,85 @@
+/* The Pi's engine and network link as a Linux program: the app can connect to it like to a Pi.
+ * Usage: pi_host [port] [seconds]. Plays a test guitar through the engine at real-time speed. */
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <math.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#include "pi_engine.h"
+#include "pi_link.h"
+
+#ifndef PI_HOST_SLOW
+#define PI_HOST_SLOW 250
+#endif
+static int port;
+static void *net(void *a) {
+    (void)a;
+    int l = socket(AF_INET, SOCK_STREAM, 0), one = 1, c = -1;
+    struct sockaddr_in ad = { .sin_family = AF_INET, .sin_port = htons((unsigned short)port), .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(l, (void *)&ad, sizeof ad) || listen(l, 1)) { perror("port"); exit(1); }
+    fcntl(l, F_SETFL, O_NONBLOCK);
+    static uint8_t b[4096];
+    for (;;) {
+        int n = accept(l, 0, 0);
+        if (n >= 0) { if (c >= 0) close(c); c = n; fcntl(c, F_SETFL, O_NONBLOCK); setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); pi_link_open(); puts("connected"); fflush(stdout); }
+        if (c >= 0) {
+            uint32_t room = pi_link_rx_room(); if (room > 1024) room = 1024;
+            ssize_t k = room ? recv(c, b, room, 0) : -1;
+            if (k > 0) pi_link_rx_put(b, (uint32_t)k);
+            if (k == 0) { close(c); c = -1; pi_link_close(); puts("closed"); fflush(stdout); continue; }
+            uint32_t t = pi_link_tx_take(b, 1400);
+            if (t) { fcntl(c, F_SETFL, 0); if (send(c, b, t, MSG_NOSIGNAL) < 0) { close(c); c = -1; pi_link_close(); } else fcntl(c, F_SETFL, O_NONBLOCK); }
+        }
+        usleep(500);
+    }
+}
+int main(int argc, char **argv) {
+#ifdef __x86_64__
+    __builtin_ia32_ldmxcsr(0x9FC0); /* tiny numbers count as zero, as on the Pi */
+#endif
+    port = argc > 1 ? atoi(argv[1]) : (int)PI_LINK_PORT;
+    double secs = argc > 2 ? atof(argv[2]) : 1e9;
+    void *pool = aligned_alloc(64, PI_POOL_BYTES);
+    pi_set_serial(0x10000000u, 0x12345678u); pi_set_celsius(41);
+    if (!pi_engine_init(pool, PI_POOL_BYTES)) { puts("engine did not start"); return 1; }
+    pthread_t t; pthread_create(&t, 0, net, 0);
+    puts("ready"); fflush(stdout);
+    int32_t in[48], out[96]; float line[300] = { 0 }; int p = 0; unsigned r = 1; long f = 0;
+    struct timespec a; clock_gettime(CLOCK_MONOTONIC, &a);
+    pi_status_t last = { .slot = 999 };
+    for (long b = 0; b < (long)(secs * 1000); b++) {
+        for (int i = 0; i < 48; i++, f++) {
+            if (f % 48000 == 0) for (int k = 0; k < 300; k++) { r = r * 1664525u + 1013904223u; line[k] = 0.2f * (float)(int)r / 2147483648.f; }
+            int q = (p + 1) % 300; in[i] = (int32_t)(line[p] * 8388607.f); line[p] = 0.499f * (line[p] + line[q]); p = q;
+        }
+        struct timespec u, v; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &u);
+        pi_engine_process(in, out);
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &v);
+        static double cost, peak; cost += (double)(v.tv_sec - u.tv_sec) * 1e6 + (double)(v.tv_nsec - u.tv_nsec) / 1e3;
+        for (int i = 0; i < 96; i++) if (fabs(out[i] / 8388608.0) > peak) peak = fabs(out[i] / 8388608.0);
+        if (b % 2000 == 1999) { printf("t=%ld DSP %.1f%% output peak %.3f\n", b, cost / 20000.0, peak); fflush(stdout); cost = peak = 0; }
+        for (;;) {
+            struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n);
+            if ((n.tv_sec - a.tv_sec) * 1000 + (n.tv_nsec - a.tv_nsec) / 1000000 > b) break;
+            struct timespec x, y; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &x);
+            int did = pi_engine_idle();
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &y);
+            long us = (y.tv_sec - x.tv_sec) * 1000000 + (y.tv_nsec - x.tv_nsec) / 1000;
+            if (us > (long)PI_HOST_SLOW) { printf("t=%ld one idle slice took %ld us\n", b, us); fflush(stdout); } /* audio waits for it */
+            if (!did) usleep(100);
+        }
+        pi_status_t s; pi_engine_status(&s);
+        if (s.slot != last.slot || s.nam_ready != last.nam_ready || strcmp(s.name, last.name) || (s.control & 0x4FFu) != (last.control & 0x4FFu)) {
+            printf("t=%ld slot %u \"%s\" nam %u control %05x\n", b, s.slot, s.name, s.nam_ready, s.control); fflush(stdout); last = s;
+        }
+    }
+    return 0;
+}

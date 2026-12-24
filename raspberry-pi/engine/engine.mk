@@ -2,7 +2,8 @@
 # Set ENGINE to this directory, ENGINE_CC / ENGINE_AR to the compiler, ENGINE_OUT to an output folder.
 ENGINE_FW  = $(ENGINE)/../../tonex-one/nam-a2/fw
 ENGINE_SRC = dsp fx fx_v16 fx_plate fx_spring comp cab_ir amp_sim acoustic feedback freeze dyneq \
-             env_trig looper tuner spectrum preset_store dyneq_store eq_store ptype
+             env_trig looper tuner spectrum preset_store dyneq_store eq_store ptype \
+             controller_proto autosave flash_bk
 ENGINE_DEP = $(ENGINE)/deps/tone3000-embedded
 # section() and optimize() place and tune code for the pedal's memories. Neither applies here.
 ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-strict-aliasing -fno-pie \
@@ -11,7 +12,7 @@ ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-strict-alias
 	'-Dsection(x)=__unused__' '-Doptimize(x)=__unused__' \
 	-I$(ENGINE)/include -I$(ENGINE) -I$(ENGINE_FW) $(ENGINE_EXTRA)
 ENGINE_OBJ = $(addprefix $(ENGINE_OUT)/fw_,$(addsuffix .o,$(ENGINE_SRC))) \
-	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/pi_nam.o $(ENGINE_OUT)/nam_a2full.o $(ENGINE_OUT)/default_capture.o \
+	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/pi_nam.o $(ENGINE_OUT)/pi_main.o $(ENGINE_OUT)/nam_a2full.o $(ENGINE_OUT)/default_capture.o \
 	$(ENGINE_OUT)/nam_a2lite.o $(ENGINE_OUT)/namb_reader.o
 ENGINE_HDR = $(wildcard $(ENGINE_FW)/*.h $(ENGINE)/*.h $(ENGINE_DEP)/engines/cortex-a76/*/*.h) $(ENGINE)/engine.mk \
 	$(ENGINE_DEP)/engines/cortex-m7/a2lite/nam_a2lite.h
@@ -23,6 +24,7 @@ $(ENGINE_OUT)/fw_%.o: $(ENGINE_FW)/%.c $(ENGINE_HDR)
 	@mkdir -p $(ENGINE_OUT)
 	@echo "  CC    $*"
 	@$(ENGINE_CC) $(ENGINE_CFLAGS) -c -o $@ $<
+$(ENGINE_OUT)/pi_main.o: $(ENGINE_FW)/main.c
 $(ENGINE_OUT)/pi_%.o: $(ENGINE)/pi_%.c $(ENGINE_HDR)
 	@mkdir -p $(ENGINE_OUT)
 	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wextra -c -o $@ $<

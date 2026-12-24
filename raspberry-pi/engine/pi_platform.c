@@ -32,6 +32,13 @@ int cold_code_ready(void) { return g_bump != 0; }
 /* ---- time: the ARM system counter in the pedal's 600 MHz units, so its budgets stay in real time ---- */
 #ifdef PI_USER_TEST /* off the Pi: a fixed step per reading, so every run gives the same audio */
 uint32_t board_cycles(void) { static uint32_t t; return t += 2000u; }
+#elif !defined(__aarch64__) /* test/pi_host.c */
+#include <time.h>
+uint32_t board_cycles(void) {
+    struct timespec n;
+    clock_gettime(CLOCK_MONOTONIC, &n);
+    return (uint32_t)((uint64_t)n.tv_sec * 600000000u + (uint64_t)n.tv_nsec * 6u / 10u);
+}
 #else
 uint32_t board_cycles(void) {
     uint64_t t, f;
@@ -46,8 +53,6 @@ uint32_t board_cycles(void) {
 /* ---- no pedal lights, converter or USB sound port ---- */
 void board_led_color_idx(int led, uint8_t color_idx) { (void)led; (void)color_idx; }
 int  codec_set_input_pad(uint8_t pad) { (void)pad; return 1; }
-const usb_stats_t *usb_dev_stats(void) { static const usb_stats_t none; return &none; }
-void usb_midi_send_sysex(const uint8_t *data, int len) { (void)data; (void)len; }
 
 /* ---- storage: presets live in RAM until the SD card store replaces this ---- */
 int qspi_is_openrig_installed(void) { return 0; }
@@ -57,10 +62,14 @@ int qspi_write_sector_verified(uint32_t offset, const uint8_t *data, uint32_t le
     return 0;
 }
 uint32_t qspi_crc32_update(uint32_t s, const uint8_t *d, uint32_t len) {
-    while (len--) {
-        s ^= *d++;
-        for (int k = 0; k < 8; k++) s = (s >> 1) ^ (0xEDB88320u & (0u - (s & 1u)));
-    }
+    static uint32_t tab[256]; /* a Full capture is 48 KB: bit by bit it would hold up the audio */
+    if (!tab[1])
+        for (uint32_t i = 256u; i--;) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+            tab[i] = c;
+        }
+    while (len--) s = (s >> 8) ^ tab[(s ^ *d++) & 0xFFu];
     return s;
 }
 uint32_t qspi_crc32(const uint8_t *d, uint32_t len) { return ~qspi_crc32_update(0xFFFFFFFFu, d, len); }

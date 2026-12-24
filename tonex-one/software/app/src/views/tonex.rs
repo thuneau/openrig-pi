@@ -112,7 +112,8 @@ fn amp_short_name(model: u8) -> &'static str {
 }
 
 fn amp_full_name(model: u8) -> &'static str {
-    tm::amp_model(model).map_or("NAM A2-Lite Capture", |m| m.name)
+    let nam = if crate::window_pedal::is_pi() { "NAM A2 Capture" } else { "NAM A2-Lite Capture" };
+    tm::amp_model(model).map_or(nam, |m| m.name)
 }
 
 fn cab_short_name(model: u8) -> &'static str {
@@ -795,6 +796,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         let inner_w = (panel_w - 18.0).max(80.0);
                         ui.set_width(inner_w);
                         let head = match &other {
+                            _ if !connected && crate::window_pedal::is_pi() => "Raspberry Pi not connected".to_string(),
                             _ if !connected => "Pedal not connected".to_string(),
                             Some((_, p_name)) => format!("Pedal plays \"{p_name}\""),
                             None => "Not on the pedal yet".to_string(),
@@ -821,6 +823,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         }
                         // Push skips this setlist's empty slots: the pedal keeps what it has there.
                         let replaced = match &other {
+                            _ if !connected && crate::window_pedal::is_pi() => "Connect to the Pi to push. Its presets are replaced by this setlist's; an empty slot here leaves the Pi's as it is.".to_string(),
                             _ if !connected => "Connect the pedal by USB to push. Its presets are replaced by this setlist's; an empty slot here leaves the pedal's as it is.".to_string(),
                             Some((_, p_name)) => format!("Replaces the presets of \"{p_name}\" on the pedal; an empty slot here leaves the pedal's as it is."),
                             None => "Replaces the presets on the pedal; an empty slot here leaves the pedal's as it is.".to_string(),
@@ -6754,6 +6757,9 @@ fn block_inspector_card(
                         let (lufs, in_dbu, out_dbu) = tonex.nam_unit_meta(unit);
                         let cal = tonex.nam_cal.units[unit];
                         let shown = tonex.nam_in(tonex.selected_slot as usize, unit as u8);
+                        if crate::window_pedal::is_pi() {
+                            show_nam_size(ui, unit as u8, shown.lite, out);
+                        }
                         if is_n1 {
                             show_nam_capture_banner(
                                 ui,
@@ -8799,6 +8805,21 @@ fn show_nam_capture_banner(
 
 /// Said wherever a pedal's NAM reference levels are the ToneX One's, not its own.
 const NOT_MEASURED: &str = "\n\nNot measured on this pedal yet: it uses the ToneX One's levels for now, so the result can be off by a few dB.";
+
+/// A2-Full or A2-Lite for one NAM block (a Raspberry Pi plays both).
+fn show_nam_size(ui: &mut egui::Ui, unit: u8, lite: bool, out: &mut Vec<Intent>) {
+    ui.horizontal(|ui| {
+        ui.label("Size");
+        for (choice, text, tip) in [
+            (false, "A2-Full", "The whole capture: closest to the amp, about 10% of the Pi's audio core more than A2-Lite"),
+            (true, "A2-Lite", "The size a ToneX One plays: much less CPU, slightly less exact. It doesn't change the latency"),
+        ] {
+            if ui.selectable_label(lite == choice, text).on_hover_text(tip).clicked() && lite != choice {
+                out.push(Intent::Tonex(TonexIntent::SetNamLite { unit, lite: choice }));
+            }
+        }
+    });
+}
 
 fn show_nam_cal_controls(
     ui: &mut egui::Ui,

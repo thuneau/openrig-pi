@@ -17,7 +17,9 @@ static inline void chip_uid_hex_from(uint32_t hi, uint32_t lo, char out[CHIP_UID
     out[CHIP_UID_HEX_LEN] = '\0';
 }
 
-#ifndef CHIP_UID_HOST_TEST
+#ifdef OPENRIG_PI /* the Pi's own serial number */
+void chip_uid_hex(char out[CHIP_UID_HEX_LEN + 1u]);
+#elif !defined(CHIP_UID_HOST_TEST)
 /* OCOTP shadow registers (the OCOTP clock is on: board init opens every CCM gate). */
 #define OCOTP_CFG0 (*(const volatile uint32_t *)0x401F4410u)
 #define OCOTP_CFG1 (*(const volatile uint32_t *)0x401F4420u)

@@ -32,21 +32,26 @@ pub struct TonexOneRig {
     starter_pack: Option<crate::starter_pack::Install>,
     tonex: crate::tonex::TonexManager,
     fw_boot: crate::sdp::FirmwareBootState,
+    pi: crate::pi_window::PiWindow,
     ui: UiState,
 }
 
 /// The app's name as users see it (window title, About, the TONE3000 sign-in page).
 pub const PRODUCT_NAME: &str = "OpenRig for ToneX One";
+pub const PI_PRODUCT_NAME: &str = "OpenRig for Raspberry Pi";
 
 impl RigModule for TonexOneRig {
     fn meta() -> AppMeta {
         let ver = env!("CARGO_PKG_VERSION");
+        // The Raspberry Pi's window is this same app under its own name. Its updates come from the Pi
+        // fork: the pedal app's releases can't connect to a Pi.
+        let pi = crate::window_pedal::is_pi();
         AppMeta {
-            product_name: PRODUCT_NAME.into(),
-            target_subtitle: "for ToneX One".into(),
+            product_name: if pi { PI_PRODUCT_NAME } else { PRODUCT_NAME }.into(),
+            target_subtitle: if pi { "for Raspberry Pi" } else { "for ToneX One" }.into(),
             version: ver.into(),
-            github_repo: "askitcommv-bit/openrig-tonex-one".into(),
-            exe_prefix: "OpenRig-for-ToneX-One-v".into(),
+            github_repo: if pi { "thuneau/openrig-pi" } else { "askitcommv-bit/openrig-tonex-one" }.into(),
+            exe_prefix: if pi { "OpenRig-Pi-v" } else { "OpenRig-for-ToneX-One-v" }.into(),
             user_agent: format!("OpenRig-for-ToneX-One/{ver}"),
             // One window per pedal: `window_pedal::claim_window` locked this window's pedal at
             // start-up, so there is no app-wide lock any more.
@@ -55,7 +60,7 @@ impl RigModule for TonexOneRig {
             } else {
                 String::new()
             },
-            window_title_match: PRODUCT_NAME.into(),
+            window_title_match: if pi { PI_PRODUCT_NAME } else { PRODUCT_NAME }.into(),
             data_dir_name: pod_store::data_dir_name(),
             window_state_file: "tonex_window_state.json".into(),
             min_window_size: [900.0, 560.0],
@@ -136,6 +141,7 @@ impl RigModule for TonexOneRig {
             starter_pack: None,
             tonex: crate::tonex::TonexManager::new(cc.egui_ctx.clone()),
             fw_boot: crate::sdp::FirmwareBootState::new(),
+            pi: Default::default(),
             ui: UiState::default(),
         };
         if crate::demo_scenes::active_scene().as_deref() == Some("controller-displays") {
@@ -176,7 +182,7 @@ impl RigModule for TonexOneRig {
             self.fw_boot.refresh_backup_status();
         }
         // A screenshot scene pins the loader state it shows; polling the real USB would undo it.
-        if !shell.demo_mode {
+        if !shell.demo_mode && !crate::window_pedal::is_pi() {
             self.fw_boot.poll_sdp(self.tonex.is_connected());
             let busy_op = self.tonex.backup_running()
                 || self.tonex.flash_op_running()
@@ -651,6 +657,12 @@ impl RigModule for TonexOneRig {
             views::tonex::show_clear_slot_popup(ctx, &self.tonex, &mut out);
             views::tonex::show_pull_popup(ctx, &self.tonex, &mut out);
             views::tonex::show_notes_dialog(ctx, &mut self.tonex, &mut out);
+        }
+        if crate::window_pedal::is_pi() && !shell.demo_mode {
+            let (connected, trying) = (self.tonex.is_connected(), self.tonex.is_connecting());
+            if self.pi.show(ctx, connected, trying) {
+                self.tonex.connect_now();
+            }
         }
         views::tonex::show_push_setlist_popup(ctx, &self.tonex, &mut out);
         views::tonex::show_cpu_warn_popup(ctx, &mut self.tonex);

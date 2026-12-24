@@ -22,7 +22,10 @@ int main(void) {
         if (i % 24000 == 0) for (int k = 0; k < 218; k++) { rng = rng * 1664525u + 1013904223u; line[k] = 0.6f * (float)(int)rng / 2147483648.0f; }
         int q = (p + 1) % 218; in[i] = line[p]; line[p] = 0.4985f * (line[p] + line[q]); p = q;
     }
-    static float handle[PI_LITE_WEIGHTS]; pi_full_handle(handle);
+    static float handle[PI_LITE_WEIGHTS]; uint32_t crc;
+    pi_full_init(malloc(pi_full_bytes()));
+    if (pi_full_store_weights(lite + PI_LITE_WEIGHTS, &crc)) { puts("store failed"); return 1; }
+    pi_full_handle(handle, crc);
     for (int full = 0; full < 2; full++) {
         const float *rw = full ? lite + PI_LITE_WEIGHTS : lite;
         int cnt = full ? PI_FULL_WEIGHTS : PI_LITE_WEIGHTS;

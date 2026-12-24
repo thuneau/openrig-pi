@@ -25,7 +25,7 @@ pub fn bundled_image(board: Board) -> Option<&'static FirmwareImage> {
     match board {
         Board::ToneXOne => Some(&TONEX_ONE_FW),
         Board::ToneXPedal => Some(&TONEX_PEDAL_FW),
-        Board::ToneXOnePlus | Board::Other(_) => None,
+        Board::ToneXOnePlus | Board::Pi | Board::Other(_) => None,
     }
 }
 

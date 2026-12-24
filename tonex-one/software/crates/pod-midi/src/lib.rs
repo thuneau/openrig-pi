@@ -4,6 +4,7 @@
 // External controllers are opened by openrig-midi's `MidiService` (every OS, Bluetooth included);
 // the app's `midi_surface` runs them. This crate keeps the ToneX map, router and pedal protocol.
 pub mod map;
+pub mod net;
 pub mod quick_setup;
 pub mod resample;
 pub mod router;

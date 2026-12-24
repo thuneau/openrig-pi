@@ -1,6 +1,8 @@
 #include "pi_engine.h"
 #include "pi_platform.h"
 #include "pi_nam_full.h"
+#include "pi_link.h"
+#include "param_sysex.h"
 #include "preset_store.h"
 #include <string.h>
 #include "dsp.h"
@@ -8,7 +10,6 @@
 #include "looper.h"
 #include "out_route.h"
 
-#define PRESETS 4u
 #define SMOOTH  (1.0f / 480.0f) /* 10 ms */
 
 static const uint8_t k_block[8] = {
@@ -33,7 +34,9 @@ static void fpu_setup(void) {
 static void test_capture_presets(void) {
     static float full[PI_LITE_WEIGHTS];
     static const char *const names[3] = { "HD30 Edge A2-FULL", "HD30 Edge A2-LITE", "HD30 FULL Ambient" };
-    pi_full_handle(full);
+    uint32_t crc;
+    if (pi_full_store_weights(pi_capture_lite() + PI_LITE_WEIGHTS, &crc)) return;
+    pi_full_handle(full, crc);
     dsp_clear_slot(1);
     for (int s = 0; s < 3; s++) {
         const float *w = (s == 1) ? pi_capture_lite() : full;
@@ -52,7 +55,9 @@ static void test_capture_presets(void) {
 int pi_engine_init(void *pool, size_t bytes) {
     fpu_setup();
     memset(pool, 0, bytes);
-    pi_platform_init(pool, bytes);
+    size_t full = (pi_full_bytes() + 63u) & ~(size_t)63u;
+    pi_full_init(pool);
+    pi_platform_init((uint8_t *)pool + full, bytes - full);
     dsp_init();    /* the pedal's own factory presets on the factory capture */
     looper_init(); /* takes the rest of the pool, so it comes last, as on the pedal */
     dsp_state_t *st = dsp_state();
@@ -62,6 +67,7 @@ int pi_engine_init(void *pool, size_t bytes) {
     dsp_save_params_to_slot(0);
     dsp_set_slot_name(0, "NAM + 4x12 V30");
     if (pi_capture_lite()) test_capture_presets();
+    pi_main_init();
     st->bypass = 1u; /* start dry */
     g_level_now = (float)g_level * (1.0f / 32.0f);
     return 1;
@@ -90,22 +96,30 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     }
     if (++g_ticks >= 10u) { /* 100 Hz, as the pedal's main loop */
         g_ticks = 0u;
-        (void)dsp_tempo_apply();
+        pi_main_tick();
     }
 }
 
-int pi_engine_idle(void) { return dsp_background_step(); }
+int pi_engine_idle(void) {
+    /* A preset change in progress goes first, as on the pedal. */
+    if (dsp_background_step()) return 1;
+    return pi_main_poll();
+}
 
 void pi_engine_command(unsigned op, unsigned v) {
     dsp_state_t *st = dsp_state();
-    if (op == PI_CMD_PRESET && v >= 1u && v <= PRESETS) {
-        (void)dsp_select_slot((int)v - 1);
-        st->bypass = 0u; /* choosing a preset plays it */
+    if (op == PI_CMD_PRESET && v >= 1u && v <= DSP_NUM_SLOTS) {
+        if (!dsp_slot_is_valid((int)v - 1)) return;
+        pi_main_select((int)v - 1);
+        if (st->bypass) pi_main_param(PARAM_BYPASS, 0u); /* choosing a preset plays it */
     }
     else if (op == PI_CMD_LEVEL && v <= 16u) g_level = v;
-    else if (op == PI_CMD_MIX && v <= 127u) dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v);
-    else if (op == PI_CMD_BYPASS && v <= 1u) st->bypass = (uint8_t)v;
-    else if (op >= PI_CMD_GATE && op <= PI_CMD_REVERB && v <= 1u) dsp_set_fx_enable(k_block[op - PI_CMD_GATE], (uint8_t)v);
+    else if (op == PI_CMD_MIX && v <= 127u) { dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v); pi_main_blocks_changed(); }
+    else if (op == PI_CMD_BYPASS && v <= 1u) pi_main_param(PARAM_BYPASS, v ? 127u : 0u);
+    else if (op >= PI_CMD_GATE && op <= PI_CMD_REVERB && v <= 1u) {
+        dsp_set_fx_enable(k_block[op - PI_CMD_GATE], (uint8_t)v);
+        pi_main_blocks_changed();
+    }
 }
 
 void pi_engine_status(pi_status_t *o) {
@@ -121,8 +135,9 @@ void pi_engine_status(pi_status_t *o) {
     if (st->nam1_ready) {
         const preset_v2_t *ps = preset_store_slot(st->active_slot);
         const capture_pool_slot_t *cap = ps ? preset_store_cap(ps->base.nam1_cap_idx) : 0;
-        o->nam_ready = (cap && pi_is_full_handle(cap->weights)) ? 2u : 1u;
+        o->nam_ready = (cap && pi_full_handle_crc(cap->weights, 0)) ? 2u : 1u;
     }
+    o->slot = st->active_slot;
     const char *n = dsp_slot_name(st->active_slot);
     unsigned i = 0;
     while (n && n[i] && i + 1u < PI_NAME_BYTES) { o->name[i] = n[i]; i++; }

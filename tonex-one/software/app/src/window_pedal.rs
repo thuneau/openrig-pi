@@ -23,6 +23,10 @@ use tonex_sdp::units::{chip_uid_hex, chip_uid_of_serial, openrig_units};
 pub const PEDAL_ARG: &str = "--pedal";
 const CLAIM_PREFIX: &str = "openrig-tonex-one:";
 const PRIMARY_FILE: &str = "primary_pedal.txt";
+const PI_FOLDER: &str = "raspberry-pi";
+/// Opens the Raspberry Pi's window: `--pi`, or `--pi <address>`. A program file whose name starts with
+/// "OpenRig-Pi" does so by itself.
+pub const PI_ARG: &str = "--pi";
 
 /// Whose data a window has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +35,8 @@ pub enum Profile {
     Base,
     /// `pedals/<chip id>`: one more pedal.
     Pedal(u64),
+    /// `pedals/raspberry-pi`: OpenRig on a Raspberry Pi, over the network ([`crate::pi_window`]).
+    Pi,
 }
 
 impl Profile {
@@ -39,6 +45,7 @@ impl Profile {
         match self {
             Profile::Base => format!("{CLAIM_PREFIX}base"),
             Profile::Pedal(uid) => format!("{CLAIM_PREFIX}{}", chip_uid_hex(uid)),
+            Profile::Pi => format!("{CLAIM_PREFIX}{PI_FOLDER}"),
         }
     }
 }
@@ -90,6 +97,7 @@ pub fn candidates(requested: Option<u64>, plugged: &[Option<u64>], primary: Opti
 pub fn accepts(profile: Profile, uid: Option<u64>, primary: Option<u64>, claimed_elsewhere: impl Fn(&str) -> bool) -> bool {
     match (profile, uid, primary) {
         (Profile::Pedal(t), u, _) => u == Some(t),
+        (Profile::Pi, _, _) => false, // it never looks at USB
         (Profile::Base, None, _) => true,
         (Profile::Base, Some(u), Some(p)) => u == p,
         (Profile::Base, Some(u), None) => !claimed_elsewhere(&Profile::Pedal(u).claim_key()),
@@ -119,6 +127,24 @@ pub fn note_primary(uid: u64) {
     let _ = std::fs::write(dir.join(PRIMARY_FILE), chip_uid_hex(uid));
 }
 
+#[cfg(test)]
+pub(crate) fn be_the_pi_window() {
+    let _ = WINDOW.set(Profile::Pi);
+}
+
+/// This window is the Raspberry Pi's.
+pub fn is_pi() -> bool {
+    profile() == Profile::Pi
+}
+
+fn pi_requested() -> bool {
+    std::env::args().any(|a| a == PI_ARG)
+        || std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+            .is_some_and(|s| s.starts_with("openrig-pi"))
+}
+
 /// `--pedal <chip id>` from the command line.
 fn requested_pedal() -> Option<u64> {
     let mut args = std::env::args().skip_while(|a| a != PEDAL_ARG).skip(1);
@@ -129,6 +155,18 @@ fn requested_pedal() -> Option<u64> {
 /// start-up, before anything reads the data folder. `false`: every plugged-in pedal already has
 /// its window (that window is brought forward) and this process should exit.
 pub fn claim_window(window_title_match: &str) -> bool {
+    if pi_requested() {
+        let Some(guard) = claim::try_claim(&Profile::Pi.claim_key()) else {
+            claim::focus_device_window(crate::app::PI_PRODUCT_NAME);
+            return false;
+        };
+        pod_store::set_pedal_profile(PI_FOLDER);
+        let _ = WINDOW.set(Profile::Pi);
+        if let Ok(mut g) = GUARD.lock() {
+            *g = Some(guard);
+        }
+        return true;
+    }
     let plugged: Vec<Option<u64>> = openrig_units().into_iter().map(|u| u.chip_uid).collect();
     for p in candidates(requested_pedal(), &plugged, primary()) {
         if let Some(guard) = claim::try_claim(&p.claim_key()) {

@@ -161,6 +161,8 @@ fn desktop_bar(
                         if layout.touch && adaptive::more_button(ui, layout).clicked() {
                             chrome.more_open = true;
                         }
+                        // A Raspberry Pi gets its versions another way (`raspberry-pi/README.md`).
+                        if !crate::window_pedal::is_pi() {
                         let fw_btn = if !connected && boot_ready {
                             egui::Button::new(
                                 RichText::new("Firmware · Ready to Boot!")
@@ -201,6 +203,7 @@ fn desktop_bar(
                         }
                         if fw_resp.clicked() {
                             out.push(Intent::OpenFirmware);
+                        }
                         }
                         shell.show_update_button(ui, ctx);
                         // On narrow touch tablets / unfolded foldables (< 1080 pt), keep Stage,
@@ -314,7 +317,7 @@ fn desktop_bar(
 fn pedals_button(ui: &mut egui::Ui, tonex: &TonexManager) {
     use crate::window_pedal as wp;
     let others = wp::others();
-    if !others.several && others.free.is_empty() && wp::profile() == wp::Profile::Base {
+    if wp::is_pi() || !others.several && others.free.is_empty() && wp::profile() == wp::Profile::Base {
         return;
     }
     let model = tonex.board.map(|b| b.usb_name());

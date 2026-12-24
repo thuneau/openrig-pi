@@ -24,6 +24,7 @@ typedef struct {
  * the boot tools and the OS never mistake one pedal for the other. */
 #define BOARD_ID_TONEX_ONE       1u
 #define BOARD_ID_TONEX_PEDAL     2u  /* full-size TONEX Pedal (ik129), RAM-only */
+#define BOARD_ID_RASPBERRY_PI    64u /* raspberry-pi/: this firmware's engine on a Raspberry Pi */
 #define BOARD_ID_TONEX_ONE_PLUS  3u  /* reserved: ToneX One+ (#36), not built yet */
 
 typedef struct {

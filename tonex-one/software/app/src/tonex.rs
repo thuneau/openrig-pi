@@ -33,6 +33,8 @@ use pod_midi::tonex::{
 use pod_midi::tonex::TypeMemRecord;
 
 mod type_mem;
+#[cfg(test)]
+mod pi_link_test;
 pub mod hw_check;
 pub mod block_settings;
 pub use block_settings::BlockExtras;
@@ -313,6 +315,10 @@ fn eq_ext_set_from_fx_state(st: &TonexFxState, fallback: &TonexEqExtSet) -> Tone
     set
 }
 
+fn is_no_lite(l: &[bool; 2]) -> bool {
+    *l == [false; 2]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TonexPreset {
     pub name: String,
@@ -324,6 +330,10 @@ pub struct TonexPreset {
     pub nam2_capture_path: Option<String>,
     #[serde(default)]
     pub nam2_name: String,
+    /// NAM 1 / NAM 2 play the capture's A2-Lite size although the device could play A2-Full (a
+    /// Raspberry Pi). A pedal always plays Lite.
+    #[serde(default, skip_serializing_if = "is_no_lite")]
+    pub nam_lite: [bool; 2],
     #[serde(default)]
     pub nam1_meta_note: String,
     #[serde(default)]
@@ -483,6 +493,7 @@ impl TonexPreset {
                 input_dbu: self.nam1_input_dbu,
                 output_dbu: self.nam1_output_dbu,
                 saved_enabled: self.fx[FX_NAM1].enabled,
+                lite: self.nam_lite[0],
             }
         } else {
             NamAsset {
@@ -493,11 +504,13 @@ impl TonexPreset {
                 input_dbu: self.nam2_input_dbu,
                 output_dbu: self.nam2_output_dbu,
                 saved_enabled: self.fx[FX_NAM2].enabled,
+                lite: self.nam_lite[1],
             }
         }
     }
 
     fn set_nam_asset(&mut self, unit: u8, a: &NamAsset) {
+        self.nam_lite[(unit & 1) as usize] = a.lite;
         if unit & 1 == 0 {
             self.capture_path = a.path.clone();
             self.nam1_name = a.name.clone();
@@ -560,6 +573,7 @@ impl Default for TonexPreset {
             nam2_input_dbu: None,
             nam1_output_dbu: None,
             nam2_output_dbu: None,
+            nam_lite: [false; 2],
             nam_cal: TonexNamCalCfg::default(),
             eq_cut_ext: TonexEqCutExt::default(),
             fx_tone: TonexFxToneCfg::default(),
@@ -820,7 +834,7 @@ impl AutoPushJob {
                                     slot,
                                     0,
                                     final_name,
-                                    &extracted.weights,
+                                    extracted.weights_for(dev.plays_a2_full(), p.nam_lite[0]),
                                     p.gain,
                                     p.bass,
                                     p.mid,
@@ -893,7 +907,7 @@ impl AutoPushJob {
                                     slot,
                                     1,
                                     final_name,
-                                    &extracted.weights,
+                                    extracted.weights_for(dev.plays_a2_full(), p.nam_lite[1]),
                                     p.gain,
                                     p.bass,
                                     p.mid,
@@ -1393,7 +1407,7 @@ fn patch_snapshot(cur: &SavedSnapshot, from: &SavedSnapshot, to: &SavedSnapshot)
     }
     take!(gain, bass, mid, treble, volume, color_idx, route_mode, chain_order, block_lane, split, eq_ext, fx_tone, mtap, dyneq, nam_cal, eq_cut_ext, tempo, knobs, knob_mode, type_mem, v16_extras);
     for u in 0..2 {
-        if from.nam[u].path != to.nam[u].path {
+        if from.nam[u].path != to.nam[u].path || from.nam[u].lite != to.nam[u].lite {
             out.nam[u] = to.nam[u].clone();
         }
     }
@@ -1485,6 +1499,8 @@ struct UndoStep {
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 pub struct NamAsset {
     pub path: Option<String>,
+    /// The A2-Lite size, by choice ([`TonexPreset::nam_lite`]).
+    pub lite: bool,
     pub name: String,
     pub meta_note: String,
     pub loudness_db: Option<f32>,
@@ -1833,6 +1849,8 @@ pub enum TonexIntent {
     /// Block `block`'s Dynamic EQ settings (every block's, with firmware before v1.3.73).
     SetDynEq { block: usize, cfg: TonexDynEqCfg },
     SetNamCalUnit { unit: usize, in_cal_on: bool, out_mode: TonexNamOutMode },
+    /// The size NAM block `unit` plays its capture in, on a device that plays both.
+    SetNamLite { unit: u8, lite: bool },
     SetEqBlockCut { blk: usize, lo_cc: u8, hi_cc: u8, lo_slope: u8, hi_slope: u8 },
     /// Firmware v1.6 per-preset flags (`#95`, `#84`, `#90`).
     SetV16PresetFlags(u16),
@@ -3601,6 +3619,8 @@ impl TonexManager {
             && a.cab1_ir_long == b.cab1_ir_long
             && a.nam[0].path == b.nam[0].path
             && a.nam[1].path == b.nam[1].path
+            && a.nam[0].lite == b.nam[0].lite
+            && a.nam[1].lite == b.nam[1].lite
             && a.eq_ext.same_sound(&b.eq_ext, &a.fx, &b.fx)
             && a.fx_tone == b.fx_tone
             && a.mtap.semantically_eq(&b.mtap)
@@ -4828,6 +4848,18 @@ impl TonexManager {
             || self.demo_connected
     }
 
+    /// A connection attempt is under way.
+    pub fn is_connecting(&self) -> bool {
+        self.connect_probe.is_some()
+    }
+
+    /// Tries at once, dropping an attempt under way (the Pi's address changed).
+    pub fn connect_now(&mut self) {
+        self.connect_probe = None;
+        self.error = None;
+        self.try_connect();
+    }
+
     /// True when the active pedal connection uses a Bluetooth LE MIDI transport (Beta).
     pub fn is_ble_transport(&self) -> bool {
         self.device.as_ref().is_some_and(TonexMidi::is_ble_transport)
@@ -4980,6 +5012,14 @@ impl TonexManager {
         {
             return;
         }
+        let pi = if crate::window_pedal::is_pi() {
+            match crate::pi_window::address() {
+                Some(a) => Some(a),
+                None => return, // the window asks for it
+            }
+        } else {
+            None
+        };
         self.last_probe = Instant::now();
         let (tx, rx) = std::sync::mpsc::channel();
         let wake_ctx = self.ctx.clone();
@@ -4999,7 +5039,7 @@ impl TonexManager {
                         wake_ctx.request_repaint_after(Duration::from_millis(1));
                     }
                 });
-                let res = connect_own_pedal(waker, &editor_name(), ble_port);
+                let res = connect_own_pedal(waker, &editor_name(), ble_port, pi);
                 let _ = tx.send(res);
                 done_ctx.request_repaint();
             })
@@ -5264,7 +5304,9 @@ impl TonexManager {
 
     /// Where an edit lives while OpenRig runs from RAM, for status lines.
     fn ram_persist_note(&self) -> &'static str {
-        if self.ram_only_board() && self.board == Some(tonex::Board::ToneXPedal) {
+        if self.board == Some(tonex::Board::Pi) {
+            " (kept on the Pi until it is switched off)"
+        } else if self.ram_only_board() && self.board == Some(tonex::Board::ToneXPedal) {
             " (RAM only - the ToneX Pedal test build keeps it until power-off)"
         } else if self.ram_only_board() {
             " (RAM only - the hardware check build keeps it until power-off)"
@@ -5733,6 +5775,13 @@ impl TonexManager {
                 TonexEvent::FxState(fx) => self.apply_fx_state(fx),
                 TonexEvent::AutosaveState(a) => self.on_autosave_state(a),
                 TonexEvent::SlotState { slot, state } => self.on_stored_preset(slot, state.as_deref()),
+                TonexEvent::PiFullStored(status) if status != 0 => {
+                    self.error = Some(match status {
+                        1 => "The A2-Full capture arrived damaged. Load it again.".into(),
+                        _ => "The Pi has no room for another A2-Full capture. Use A2-Lite here, or clear some presets.".to_string(),
+                    });
+                }
+                TonexEvent::PiFullStored(_) => {}
                 TonexEvent::BoardCheck { confirmed } => {
                     self.board_confirmed = Some(confirmed);
                     if !confirmed {
@@ -6241,7 +6290,9 @@ impl TonexManager {
                 }
             }
             if t.booted_from_flash == Some(false) && self.status.is_none() {
-                self.status = Some(if !t.board.can_install(t.board_build) {
+                self.status = Some(if t.board == tonex::Board::Pi {
+                    "Connected to the Raspberry Pi. It keeps changes until it is switched off: save presets here and use \"Push to Pedal\"".into()
+                } else if !t.board.can_install(t.board_build) {
                     format!(
                         "Connected to the {} (RAM test build {}) - changes last until it powers off",
                         t.board.usb_name(),
@@ -6748,6 +6799,10 @@ impl TonexManager {
             let mut weights = Vec::with_capacity(tonex::A2LITE_WEIGHT_COUNT);
             for chunk in bytes[..tonex::A2LITE_WEIGHT_COUNT * 4].chunks_exact(4) {
                 weights.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+            }
+            if tonex::is_full_handle(&weights) {
+                self.status = Some(format!("\"{}\" is an A2-Full capture: load its .nam file again to edit it here", item.name));
+                return;
             }
             let Ok(namb) = tonex::encode_a2lite_namb(&weights, 48_000.0, None) else {
                 return;
@@ -7694,7 +7749,8 @@ impl TonexManager {
     /// The connected pedal's name ("ToneX One", "ToneX Pedal"), the same as its USB name; the
     /// ToneX One until a pedal has said which one it is.
     pub fn pedal_name(&self) -> &'static str {
-        self.board.map_or(tonex::Board::ToneXOne.usb_name(), tonex::Board::usb_name)
+        let usual = if crate::window_pedal::is_pi() { tonex::Board::Pi } else { tonex::Board::ToneXOne };
+        self.board.unwrap_or(usual).usb_name()
     }
 
     /// Slots read as a TONEX Pedal's banks of three (01A, 01B, 01C…): the pedal connected, or the
@@ -8346,6 +8402,9 @@ impl TonexManager {
             TonexIntent::SetFxTone(_) => record("Delay / Reverb tone".into(), Some("tone".into())),
             TonexIntent::SetMtap(_) => record("4-Tap delay".into(), Some("mtap".into())),
             TonexIntent::SetDynEq { .. } => record("Dynamic EQ".into(), Some("dyneq".into())),
+            TonexIntent::SetNamLite { unit, .. } => {
+                UndoKind::Capture { slot: self.selected_slot, unit: unit & 1, label: format!("NAM {} size", (unit & 1) + 1) }
+            }
             TonexIntent::SetNamCalUnit { unit, .. } => record(format!("NAM {} calibration", unit + 1), None),
             TonexIntent::SetEqBlockCut { blk, .. } => record("EQ cuts".into(), Some(format!("eqcut:{blk}"))),
             TonexIntent::SetV16PresetFlags(_) => record("DSP v1.6 flags".into(), Some("v16flags".into())),
@@ -8615,7 +8674,7 @@ impl TonexManager {
     fn load_nam_files(&mut self, slot: u8, from: &[NamAsset; 2], to: &[NamAsset; 2]) {
         for unit in 0..2u8 {
             let (f, t) = (&from[unit as usize], &to[unit as usize]);
-            if f.path == t.path {
+            if f.path == t.path && f.lite == t.lite {
                 continue;
             }
             match t.path.as_deref() {
@@ -8650,7 +8709,7 @@ impl TonexManager {
         self.apply_snapshot_live(&next);
         if same_slot {
             for (u, asset) in next.nam.iter().enumerate() {
-                if asset.path != cur.nam[u].path {
+                if asset.path != cur.nam[u].path || asset.lite != cur.nam[u].lite {
                     self.restore_nam_asset(self.active_slot, u as u8, asset);
                 }
             }
@@ -10047,6 +10106,52 @@ impl TonexManager {
                             self.handle_disconnect();
                         }
                     }
+                }
+            }
+            TonexIntent::SetNamLite { unit, lite } => {
+                let (slot, unit) = (self.selected_slot, unit & 1);
+                let mut asset = self.nam_in(slot as usize, unit);
+                if asset.lite == lite {
+                    return;
+                }
+                asset.lite = lite;
+                let path = asset.path.clone();
+                self.put_nam(slot, unit, asset);
+                let size = if lite { "A2-Lite" } else { "A2-Full" };
+                self.status = Some(format!("NAM {} plays {size}", unit + 1));
+                let Some(path) = path.filter(|p| !p.is_empty()) else { return };
+                if slot != self.active_slot || self.is_browsing_other_setlist() {
+                    return; // goes to the Pi with the preset
+                }
+                let ex = match tonex::extract_a2lite_with_meta(Path::new(&path)) {
+                    Ok(ex) => ex,
+                    Err(e) => {
+                        self.error = Some(e.to_string());
+                        return;
+                    }
+                };
+                if !lite && ex.full.is_none() {
+                    self.status = Some("This file holds the A2-Lite size only".into());
+                }
+                let blk = if unit == 0 { FX_NAM1 } else { FX_NAM2 };
+                let (on, model, level) = (self.fx[blk].enabled, self.fx[blk].model, self.fx[blk].p[1]);
+                let (g, b, m, t, v, c) = (self.gain, self.bass, self.mid, self.treble, self.volume, self.color_idx);
+                let name = self.nam_in(slot as usize, unit).name;
+                let name = if name.trim().is_empty() { ex.name.clone() } else { name };
+                if let Some(dev) = self.device.as_mut() {
+                    let w = ex.weights_for(dev.plays_a2_full(), lite);
+                    let sent = dev.upload_capture_unit_ex(slot, unit, &name, w, g, b, m, t, v, c, (model == 0).then_some(level), false);
+                    // A load switches the block on: put it back as it was.
+                    let sent = sent.and_then(|()| if on { Ok(()) } else { dev.set_fx_enable(blk as u8, false) });
+                    if let Err(e) = sent {
+                        self.error = Some(format!("Upload failed: {e}"));
+                    }
+                    if unit == 0 {
+                        self.pedal_session.on_capture_uploaded(slot, &name);
+                    }
+                }
+                if unit == 0 && self.is_active_setlist_on_pedal() {
+                    self.sync_pedal_name(slot);
                 }
             }
             TonexIntent::SetNamCalUnit { unit, in_cal_on, out_mode } => {
@@ -12086,8 +12191,11 @@ impl TonexManager {
         let path = Path::new(path_str);
         match tonex::extract_a2lite_with_meta(path) {
             Ok(extracted) => {
+                // The size stays as chosen for this block, whatever capture goes into it.
+                let lite = self.nam_in(slot as usize, unit).lite;
+                let full_ok = self.device.as_ref().is_some_and(TonexMidi::plays_a2_full);
+                let weights = extracted.weights_for(full_ok, lite).to_vec();
                 let name = extracted.name;
-                let weights = extracted.weights;
                 let blk = if unit == 0 { FX_NAM1 } else { FX_NAM2 };
 
                 // Only apply metadata calibration & auto-enable when the user EXPLICITLY loads a new
@@ -12178,6 +12286,7 @@ impl TonexManager {
                         input_dbu: extracted.input_level_dbu,
                         output_dbu: extracted.output_level_dbu,
                         saved_enabled: true,
+                        lite,
                     };
                     let p = &mut self.presets_mut()[slot as usize];
                     // A display name is stored when it's set (the pedal names the preset at once too).
@@ -12833,7 +12942,17 @@ fn connect_own_pedal(
     waker: pod_midi::tonex::Waker,
     editor: &str,
     ble_port: Option<(String, String)>,
+    pi: Option<String>,
 ) -> Result<(TonexMidi, Vec<TonexEvent>), String> {
+    if let Some(address) = pi {
+        let mut ports = TonexMidi::ports_pi(&address, waker, editor).map_err(|e| e.to_string())?;
+        let (_, events) = ports.identify(Duration::from_millis(1500));
+        if !has_telemetry(&events) {
+            std::thread::spawn(move || drop(ports));
+            return Err(format!("{address} answered, but not as OpenRig. Does the Pi run v0.6 or later?"));
+        }
+        return Ok((ports.open(), events));
+    }
     if let Some((key, name)) = ble_port {
         let mut backend = openrig_midi::OsBackend::new(tonex::MIDI_IN_CLIENT);
         let mut ports = TonexMidi::ports_via_key(&mut backend, &key, &key, name.clone(), waker, editor, true)

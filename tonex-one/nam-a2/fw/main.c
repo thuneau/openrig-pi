@@ -39,6 +39,7 @@ extern uint32_t __itcm_start, __itcm_end, __itcm_lma;
 extern uint32_t __data_start, __data_end, __data_lma;
 extern uint32_t __bss_start, __bss_end;
 
+#ifndef OPENRIG_PI /* raspberry-pi/engine/pi_main.c includes this file: the Pi has its own */
 /* Fast 32-bit word-aligned freestanding memcpy / memset / memcmp in ITCM (4x faster buffer ops!) */
 __attribute__((section(".itcm")))
 void *memcpy(void *dst, const void *src, size_t n) {
@@ -79,6 +80,7 @@ int memcmp(const void *a, const void *b, size_t n) {
     }
     return 0;
 }
+#endif
 
 /* SysEx reassembly & capture upload staging buffer (in DTCM) */
 static uint8_t  g_sysex_buf[320] __attribute__((section(".dtcm")));
@@ -5060,6 +5062,7 @@ static void on_controller_midi(uint8_t cin, uint8_t b0, uint8_t b1, uint8_t b2) 
     g_midi_from_controller = 0u;
 }
 
+#ifndef OPENRIG_PI /* the Pi starts and paces this differently */
 /* Early startup: enable FPU + configure FlexRAM (256KB ITCM + 256KB DTCM) before entering C! */
 __attribute__((section(".text.startup"), naked))
 void _start(void) {
@@ -5359,3 +5362,4 @@ void fw_main(void) {
         }
     }
 }
+#endif /* OPENRIG_PI */

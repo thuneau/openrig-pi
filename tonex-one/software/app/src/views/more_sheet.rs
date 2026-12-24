@@ -73,7 +73,7 @@ pub fn show(
             done = true;
         }
         let fw = if !connected && boot_ready { "Firmware · Ready to boot" } else { "Firmware" };
-        if adaptive::sheet_button(ui, layout, fw).clicked() {
+        if !crate::window_pedal::is_pi() && adaptive::sheet_button(ui, layout, fw).clicked() {
             out.push(Intent::OpenFirmware);
             done = true;
         }
