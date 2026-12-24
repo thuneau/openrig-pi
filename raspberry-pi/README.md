@@ -1,6 +1,6 @@
-# OpenRig Pi v0.6.0 (trial)
+# OpenRig Pi v0.7.0 (trial)
 
-The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet (17.7% with the whole ambient preset, 303 us at most). v0.7.0 adds WiFi. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
 
 ## What changed
 
@@ -21,6 +21,19 @@ The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14)
 - Command 0x5D is the Pi's own: what it can do, and A2-Full weights (`pi_main.c`).
 - Presets live in memory: the app's setlist is the copy that lasts. "Push" sends it again after a restart.
 
+## WiFi
+
+The Pi joins an existing WPA2 network (`network.h`, Circle's `addon/wlan`). Its settings are `wifi.cfg` on the SD card, in wpa_supplicant's format, sent with the signed command `wifi` or written there on a computer. The Pi reads it at start:
+
+- no `wifi.cfg`: the cable.
+- `wifi.cfg`: WiFi once it is connected. If it isn't after 30 seconds and a cable is in, the cable, until the next start.
+
+A `country=` line is needed. `#name=` repeats the network's name for the screen. The WiFi chip's own program (Cypress / Broadcom, redistributable, not GPL) is fetched by `build.sh` and packed into the image (`wifi/`).
+
+The app finds the Pi by itself: it sends `OPENRIG?` to everyone on UDP port 5504 and the Pi answers.
+
+More signed commands: `keep` makes the running trial the installed version (the one before stays as `kernel8-old.img`), `restart` starts the same version again.
+
 ## A2-Full captures
 
 An A2 `.nam` file holds two sizes of the same capture. The pedal can only run A2-Lite. The Pi runs either (`engine/pi_nam.c`). The app sends A2-Full unless the NAM block is set to A2-Lite; the choice is kept in the preset. Lite saves CPU, not latency.
@@ -33,7 +46,7 @@ Captures belong to their makers: keep them out of the repository.
 
 ## Not there yet
 
-WiFi, saving on the SD card, lower latency, more than 14 blocks, more reverbs (algorithmic and IR) and time-based effects. An A2-Full capture can't be read back from the Pi into the app.
+Saving on the SD card, lower latency, more than 14 blocks, more reverbs (algorithmic and IR) and time-based effects. An A2-Full capture can't be read back from the Pi into the app.
 
 ## Build and test (Linux)
 

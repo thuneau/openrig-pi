@@ -12,7 +12,7 @@ constexpr unsigned limit=2*1024*1024;
 constexpr char marker[]="OpenRigPi4:image:v1";
 static CEMMCDevice *card;
 static FATFS volume;
-static bool mounted=false, busy=false, staged=false, trial=false;
+static bool mounted=false, busy=false, staged=false, trial=false, uploaded=false;
 static unsigned restart=0;
 static char challenge[33];
 
@@ -46,6 +46,7 @@ static bool Save(const u8 *image,unsigned size)
 	if(!found) return false;
 	staged=false;
 	if(!Mount())return false;
+	uploaded=true;
     FIL file;
 	const char *target="SD:/rigtest.img";
 	if(f_open(&file,target,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) return false;
@@ -62,6 +63,61 @@ static bool Save(const u8 *image,unsigned size)
 	}
 	staged=f_close(&file)==FR_OK && ok;
 	return staged;
+}
+
+// WiFi settings (wpa_supplicant's format, made on the owner's computer); nothing = forget them.
+// Read at the next start.
+static bool SaveWiFi(const u8 *text,unsigned size)
+{
+	const char *target="SD:/wifi.cfg";
+	if(size>1024 || !Mount()) return false;
+	if(!size)
+	{
+		FRESULT r=f_unlink(target);
+		return r==FR_OK || r==FR_NO_FILE;
+	}
+	FIL file;
+	UINT count=0;
+	if(f_open(&file,"SD:/wifi.new",FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) return false;
+	bool ok=f_write(&file,text,size,&count)==FR_OK && count==size && f_sync(&file)==FR_OK;
+	if(f_close(&file)!=FR_OK || !ok) return false;
+	FRESULT r=f_unlink(target);
+	return (r==FR_OK || r==FR_NO_FILE) && f_rename("SD:/wifi.new",target)==FR_OK;
+}
+static bool Same(const char *a,const char *b)
+{
+	static u8 x[16384],y[16384];
+	FIL f,g;
+	if(f_open(&f,a,FA_READ)!=FR_OK) return false;
+	if(f_open(&g,b,FA_READ)!=FR_OK) {f_close(&f);return false;}
+	bool ok=f_size(&f)==f_size(&g) && f_size(&f)>=65536;
+	for(UINT n=1,m=0;ok && n;)
+		ok=f_read(&f,x,sizeof x,&n)==FR_OK && f_read(&g,y,sizeof y,&m)==FR_OK && n==m && !memcmp(x,y,n);
+	f_close(&f);f_close(&g);
+	return ok;
+}
+// Makes the trial that is running the installed version. The one before stays on the card as
+// kernel8-old.img. The new file is complete and compared before the names change.
+static bool Keep()
+{
+	const char *from="SD:/rigtest.img",*fresh="SD:/kernel8-new.img",*base="SD:/kernel8-rpi4.img",*old="SD:/kernel8-old.img";
+	if(!trial || uploaded || !Mount()) return false; // after an upload rigtest.img isn't what runs
+	if(Same(from,base)) return true; // already: leave the older version where it is
+	static u8 b[16384];
+	FIL f,g;
+	if(f_open(&f,from,FA_READ)!=FR_OK) return false;
+	if(f_open(&g,fresh,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) {f_close(&f);return false;}
+	bool ok=true;
+	for(UINT n=1,m=0;ok && n;)
+		ok=f_read(&f,b,sizeof b,&n)==FR_OK && f_write(&g,b,n,&m)==FR_OK && n==m;
+	ok=f_sync(&g)==FR_OK && ok;
+	f_close(&f);
+	ok=f_close(&g)==FR_OK && ok;
+	if(!ok || !Same(from,fresh)) {f_unlink(fresh);return false;}
+	FRESULT r=f_unlink(old);
+	if((r!=FR_OK && r!=FR_NO_FILE) || f_rename(base,old)!=FR_OK) return false;
+	if(f_rename(fresh,base)!=FR_OK) {f_rename(old,base);return false;}
+	return Same(from,base);
 }
 
 }
@@ -85,9 +141,22 @@ static bool Apply(const u8 *packet,unsigned size,CString &reply)
 		busy=false;
 		return ok;
 	}
-	if(op==13 || op==14){
-		if(size!=97 || (op==13 && !staged) || (op==14 && !trial)) return false;
-		if(op==13){
+	if(op==17){
+		busy=true;
+		bool ok=SaveWiFi(packet+97,size-97);
+		busy=false;
+		return ok;
+	}
+	if(op==18 && size==97){
+		busy=true;
+		bool ok=Keep();
+		busy=false;
+		return ok;
+	}
+	if(op==13 || op==14 || op==19){
+		// 19 = start again as now: a trial stays a trial.
+		if(size!=97 || (op==13 && !staged) || (op==14 && !trial) || (op==19 && trial && uploaded)) return false;
+		if(op==13 || (op==19 && trial)){
 			// SET_REBOOT_FLAGS, bit 0 = one-shot tryboot. A set can return zero bytes.
 			TPropertyTagSimple flags={{0x38064,4,4},1};
 			CBcmPropertyTags tags;

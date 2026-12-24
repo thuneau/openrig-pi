@@ -34,6 +34,39 @@ pub fn parse_address(text: &str) -> Result<String, String> {
     }
 }
 
+/// Asks everyone on the network for a Pi with OpenRig: its `host:port`. Blocks for up to `wait`.
+/// The Pi answers only when asked, so a firewall lets the answer in.
+pub fn discover(wait: Duration) -> Option<String> {
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    s.set_broadcast(true).ok()?;
+    let mut to = vec![Ipv4Addr::BROADCAST];
+    // The way to the internet is the usual way to the Pi: ask that network by its own address too.
+    // Connecting a UDP socket sends nothing.
+    if let Ok(probe) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
+        if probe.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).is_ok() {
+            if let Ok(IpAddr::V4(own)) = probe.local_addr().map(|a| a.ip()) {
+                let [a, b, c, _] = own.octets();
+                to.push(Ipv4Addr::new(a, b, c, 255));
+            }
+        }
+    }
+    let end = std::time::Instant::now() + wait;
+    let mut buf = [0u8; 200];
+    while std::time::Instant::now() < end {
+        for ip in &to {
+            let _ = s.send_to(b"OPENRIG?", (*ip, PI_PORT));
+        }
+        let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+        while let Ok((n, from)) = s.recv_from(&mut buf) {
+            if buf[..n].starts_with(b"OPENRIG! ") {
+                return Some(format!("{}:{PI_PORT}", from.ip()));
+            }
+        }
+    }
+    None
+}
+
 pub struct Net {
     stream: TcpStream,
 }
@@ -109,6 +142,22 @@ impl Backend for Net {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs a network that carries broadcasts, so not part of a normal run.
+    #[test]
+    #[ignore = "needs a network"]
+    fn finds_a_pi() {
+        let pi = std::net::UdpSocket::bind(("0.0.0.0", PI_PORT)).unwrap();
+        std::thread::spawn(move || {
+            let mut b = [0u8; 100];
+            while let Ok((n, from)) = pi.recv_from(&mut b) {
+                assert_eq!(&b[..n], b"OPENRIG?");
+                let _ = pi.send_to(b"OPENRIG! 0.7.0", from);
+            }
+        });
+        let a = discover(Duration::from_millis(1500)).expect("an answer");
+        assert!(a.ends_with(":5504") && parse_address(&a).is_ok(), "{a}");
+    }
 
     #[test]
     fn addresses() {

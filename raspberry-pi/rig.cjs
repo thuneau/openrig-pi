@@ -2,7 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto')
 const http = require('node:http'), net = require('node:net')
 const keyFile = path.resolve(__dirname, '../../../work/rig-owner.pem')
-const commands = ['preset','level','mix','bypass','gate','comp','drive','amp','cab','chorus','delay','plate','upload','trial','rollback','evo','evo-save']
+const commands = ['preset','level','mix','bypass','gate','comp','drive','amp','cab','chorus','delay','plate','upload','trial','rollback','evo','evo-save','wifi','keep','restart']
 function prepare(){
   if(!fs.existsSync(keyFile)){
     const {privateKey} = crypto.generateKeyPairSync('ed25519')
@@ -16,6 +16,11 @@ function prepare(){
 function payload(cmd,arg){
   const id=commands.indexOf(cmd)
   if(id<0) throw Error('Commands: status, '+commands.join(', '))
+  if(id===17){ // a wpa_supplicant file to save, or nothing: forget the saved one
+    const text=arg===undefined?Buffer.alloc(0):fs.readFileSync(arg)
+    if(text.length>1024) throw Error('WiFi settings are too long')
+    return Buffer.concat([Buffer.from([id]),text])
+  }
   if(id>=13 && arg===undefined) return Buffer.from([id])
   if(id===12){
     const image=fs.readFileSync(arg)

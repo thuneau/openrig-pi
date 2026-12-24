@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char Version[] = "0.6.0";
+static const char Version[] = "0.7.0";
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
@@ -280,7 +280,7 @@ static const char site[] =
 class Web final : public CHTTPDaemon
 {
 public:
-	Web(CNetSubSystem *net, CSocket *s=nullptr):CHTTPDaemon(net,s,8192,HTTP_PORT,Remote::limit+1024,3){}
+	Web(CNetSubSystem *net, CSocket *s=nullptr):CHTTPDaemon(net,s,8192,HTTP_PORT,Remote::limit+1024,10){}
 	CHTTPDaemon *CreateWorker(CNetSubSystem *n,CSocket *s) override {return new Web(n,s);}
 	THTTPStatus GetContent(const char *path,const char *,const char *,u8 *buffer,
 				unsigned *length,const char **type) override
@@ -312,6 +312,7 @@ public:
 static_assert(sizeof site<8192,"dashboard too large");
 
 #include "link.h"
+#include "network.h"
 
 #ifdef RIG_SELFTEST // test/selftest.sh: emulated Pi, no USB. Core 0 plays the USB side.
 #include "engine/test/selftest.h"
@@ -328,15 +329,18 @@ TShutdownMode CKernel::Run ()
 #ifdef RIG_NETTEST
 	static const u8 ip4[]={10,99,0,2},mask4[]={255,255,255,0},gate4[]={10,99,0,1};
 	new SerialNet;
-	auto net=new CNetSubSystem(ip4,mask4,gate4,gate4,"openrig-pi");
+	new Net::Switch;
+	auto net=new CNetSubSystem(ip4,mask4,gate4,gate4,"openrig-pi",NetDeviceTypeUnknown);
 #else
-	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
+	new Net::Switch;
+	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi",NetDeviceTypeUnknown);
 #endif
 	#if defined RIG_SELFTEST && !defined RIG_NETTEST
 	bool online=false,serving=false; (void)serving;
 #else
 	bool online=net->Initialize(FALSE),serving=false;
 #endif
+	Net::ReadSettings();
 	// Circle leaves the Pi 4 at its lowest clock (600 MHz) unless asked.
 	auto speed=new CCPUThrottle(CPUSpeedMaximum);
 	m_Logger.Write(FromKernel,LogNotice,"CPU %u MHz",speed->GetClockRate()/1000000);
@@ -363,11 +367,15 @@ TShutdownMode CKernel::Run ()
 	CDevice *logTarget=m_Logger.GetTarget();
 	m_Logger.SetNewTarget(nullptr);
 	m_Screen.Write("\033[H\033[J",6);
+#ifndef RIG_SELFTEST
+	if(online && Net::wifiWanted) new Net::WiFi;
+#endif
 	unsigned prevTime=0,prevBlocks=0,ticks=0,mhz=0,celsius=0;
 	bool hot=false;
 	while(monitor->IsActive())
 	{
 		m_Scheduler.MsSleep(100);
+		Net::Choose();
 		if(Remote::restart && !--Remote::restart){
 			monitor->Cancel();
 			m_Scheduler.MsSleep(100);
@@ -376,7 +384,7 @@ TShutdownMode CKernel::Run ()
 		CString ip;
 		if(online && net->IsRunning())
 		{
-			if(!serving){new Web(net);new Link::Service;new Link::Listener(net);serving=true;}
+			if(!serving){new Web(net);new Link::Service;new Link::Listener(net);new Net::Finder(net,Version);serving=true;}
 			net->GetConfig()->GetIPAddress()->Format(&ip);
 		}
 		if(ticks++%20==0) // every 2 s. Slow down well before the firmware would (80 C).
@@ -407,10 +415,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\"}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
-			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected));
+			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State());
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
@@ -424,14 +433,16 @@ TShutdownMode CKernel::Run ()
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
 			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u   CPU %u MHz %u C%s\033[K\n"
 			"%s%s\033[K\n"
-			"OpenRig app  %s  %s\033[K",
+			"OpenRig app  %s  %s\033[K\n"
+			"Network: %s   WiFi: %s %s\033[K",
 			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
-			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected");
+			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",
+			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName);
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
 	m_Logger.SetNewTarget(logTarget);

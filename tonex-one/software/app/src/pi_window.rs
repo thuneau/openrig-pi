@@ -53,7 +53,7 @@ impl PiWindow {
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -48.0])
             .show(ctx, |ui| {
                 ui.set_max_width(400.0);
-                ui.label("Type the address shown on the Pi's screen, after \"OpenRig app\".");
+                ui.label("Looking for it on your network. If it isn't found, type the address shown on the Pi's screen, after \"OpenRig app\".");
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let typed = self.typed.get_or_insert_with(|| address().map(|a| short(&a)).unwrap_or_default());

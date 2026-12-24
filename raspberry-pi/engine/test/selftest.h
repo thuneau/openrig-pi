@@ -117,11 +117,20 @@ private:
 	unsigned got=0;
 	bool escaped=false;
 };
+static void snprintf_status () // what rig.cjs and the update script look at
+{
+	CString s;
+	s.Format("{\"version\":\"%s\",\"trial\":%u,\"staged\":%u,\"load\":0,\"max\":0,\"late\":0,\"underruns\":0,\"dropped\":0,\"blocks\":1,"
+		"\"net\":\"cable\",\"wifi\":\"%s\"}",Version,unsigned(Remote::trial),unsigned(Remote::staged),Net::State());
+	strcpy(statusJson,(const char *)s);
+}
 static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *net,bool online)
 {
 	if(!online) {log->Write("nettest",LogError,"FAILED: no network");return ShutdownHalt;}
-	while(!net->IsRunning()) scheduler->MsSleep(50);
-	new Web(net);new Link::Service;new Link::Listener(net);
+	while(!net->IsRunning()) {Net::Choose();scheduler->MsSleep(50);}
+	new Web(net);new Link::Service;new Link::Listener(net);new Net::Finder(net,Version);
+	snprintf_status();
+	log->Write("nettest",LogNotice,"WiFi wanted %u, name \"%s\"",unsigned(Net::wifiWanted),Net::wifiName);
 	log->Write("nettest",LogNotice,"listening, DSP load is not real time here");
 	pi_set_celsius(41);
 	unsigned h=0,write=0;
@@ -138,6 +147,7 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 		while(h-Load(audio.done)>=48) scheduler->Yield();
 		scheduler->Yield();
 		if(Link::connected!=was) {was=Link::connected;log->Write("nettest",LogNotice,was?"app connected":"app gone");}
+		if(n%200==0) snprintf_status();
 		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u",n,s.slot,s.name,s.nam_ready);}
 	}
 }

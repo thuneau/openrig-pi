@@ -5013,10 +5013,7 @@ impl TonexManager {
             return;
         }
         let pi = if crate::window_pedal::is_pi() {
-            match crate::pi_window::address() {
-                Some(a) => Some(a),
-                None => return, // the window asks for it
-            }
+            Some(crate::pi_window::address()) // `None` inside: look for it
         } else {
             None
         };
@@ -12942,10 +12939,23 @@ fn connect_own_pedal(
     waker: pod_midi::tonex::Waker,
     editor: &str,
     ble_port: Option<(String, String)>,
-    pi: Option<String>,
+    pi: Option<Option<String>>,
 ) -> Result<(TonexMidi, Vec<TonexEvent>), String> {
-    if let Some(address) = pi {
-        let mut ports = TonexMidi::ports_pi(&address, waker, editor).map_err(|e| e.to_string())?;
+    if let Some(known) = pi {
+        let first = known.as_ref().map(|a| TonexMidi::ports_pi(a, Arc::clone(&waker), editor));
+        // Not at the known address (the router gives out new ones, and WiFi has another than the
+        // cable), or none known: ask the network.
+        let (address, mut ports) = match (known, first) {
+            (Some(a), Some(Ok(p))) => (a, p),
+            (known, first) => match pod_midi::net::discover(Duration::from_millis(1500)) {
+                Some(a) if known.as_ref() != Some(&a) => {
+                    let p = TonexMidi::ports_pi(&a, waker, editor).map_err(|e| e.to_string())?;
+                    crate::pi_window::set_address(a.clone());
+                    (a, p)
+                }
+                _ => return Err(first.and_then(Result::err).map_or("No Raspberry Pi found".into(), |e| e.to_string())),
+            },
+        };
         let (_, events) = ports.identify(Duration::from_millis(1500));
         if !has_telemetry(&events) {
             std::thread::spawn(move || drop(ports));
