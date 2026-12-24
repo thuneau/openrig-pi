@@ -25,9 +25,9 @@ article b{display:block;font-size:24px;margin-top:10px;font-variant-numeric:tabu
 <h1 id="name">Live monitor</h1><div class="row"><small>Signal chain</small><small id="vol"></small></div><div id="chain"></div></section>
 <section class="meters"><label>Input</label><div><i id="im"></i></div><output id="iv"></output>
 <label>Output</label><div><i id="om"></i></div><output id="ov"></output></section>
-<section id="stats"></section><footer>Audient EVO 4 &middot; 48 kHz / 24 bit &middot; v0.3.1 <span>Read only &middot; Controls on Pi keyboard</span></footer></main>
+<section id="stats"></section><footer>Audient EVO 4 &middot; 48 kHz / 24 bit &middot; v0.5.0 <span>Read only &middot; Controls on Pi keyboard</span></footer></main>
 <script>
-const el=id=>document.getElementById(id), fx=['Gate','Comp','Drive','Amp','Cab','Chorus','Delay','Plate'];
+const el=id=>document.getElementById(id), fx=['Gate','Comp','Drive','NAM','Cab','Chorus','Delay','Reverb'];
 el('chain').innerHTML=fx.map((f,i)=>'<span id="f'+i+'"><b>'+'GCDAIMTR'[i]+'</b>'+f+'</span>').join('');
 el('stats').innerHTML=['DSP / core 1','Peak DSP','FIFO','Output faults','Underruns','Dropped','Malformed','DSP >= 1 ms'].map((s,i)=>'<article><small>'+s+'</small><b id="s'+i+'">-</b></article>').join('');
 function meter(k,n){
@@ -42,7 +42,7 @@ function show(d){
  el('link').textContent=live?'Live / Ethernet':'DSP stalled';el('link').className=live?'ok':'warn';
  el('name').textContent=d.name;el('slot').textContent='Preset 0'+(1+((c>>8)&3));
  el('badge').textContent=bypass?'Dry bypass':'Active';el('badge').className=bypass?'warn':'ok';
- el('vol').textContent='Level '+((c>>12)&31)+'/16 | Plate mix '+(c>>17)+'/127';
+ el('vol').textContent='Level '+((c>>12)&31)+'/16 | Reverb mix '+((c>>17)&127)+'/127 | CPU '+d.mhz+' MHz '+d.celsius+' C';
  fx.forEach((_,i)=>el('f'+i).className=(c&(1<<i))?'on':'');
  meter('i',d.input);meter('o',d.output);
  const errors=d.underruns+d.malformed+d.dropped;

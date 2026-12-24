@@ -18,7 +18,12 @@
 #define DSP_CAP_NONE        0xFFu
 
 /* OCRAM2 address where boot loader places default a2lite.namb for Slot 0 */
+#ifdef OPENRIG_PI
+extern const uint8_t pi_default_namb[];
+#define DEFAULT_NAMB_ADDR   pi_default_namb
+#else
 #define DEFAULT_NAMB_ADDR   0x2027D000u
+#endif
 #define DEFAULT_NAMB_SIZE   7980u
 
 /* Per-preset EQ block Low Cut / High Cut (see fx_set_eq_cut). */

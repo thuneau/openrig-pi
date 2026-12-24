@@ -99,17 +99,7 @@ static bool Apply(const u8 *packet,unsigned size,CString &reply)
 	if(size!=98 || op>11) return false;
 	unsigned v=packet[97];
 	if(op==0 ? (v<1 || v>4) : v>(op==1?16u:op==2?127u:1u)) return false;
-	EnterCritical(FIQ_LEVEL);
-	unsigned c=Load(control);
-	if(op==0) c=Preset(c,v-1);
-	else if(op==1) c=(c&~(31u<<12))|(v<<12);
-	else if(op==2) c=(c&~(127u<<17))|(v<<17);
-	else {
-		unsigned bit=op==3?Bypass:1u<<(op-4);
-		c=v?c|bit:c&~bit;
-	}
-	Store(control,c);
-	LeaveCritical();
+	if(!Post(op,v)) return false;
 	return true;
 }
 }

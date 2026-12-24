@@ -1,0 +1,40 @@
+/* The OpenRig pedal engine (tonex-one/nam-a2/fw) on the Pi 4.
+ *
+ * One core owns the engine: pi_engine_init, _process, _idle and _command are never called from
+ * two cores. Other cores ask through the kernel's command queue and read pi_status_t copies. */
+#ifndef PI_ENGINE_H
+#define PI_ENGINE_H
+#include <stdint.h>
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PI_BLOCK        48u
+#define PI_POOL_BYTES   (32u * 1024u * 1024u) /* stands in for the pedal's external RAM */
+#define PI_NAME_BYTES   20u
+
+/* Same numbers as the signed network commands (rig.cjs). */
+enum {
+    PI_CMD_PRESET = 0, PI_CMD_LEVEL = 1, PI_CMD_MIX = 2, PI_CMD_BYPASS = 3,
+    PI_CMD_GATE = 4, PI_CMD_COMP, PI_CMD_DRIVE, PI_CMD_AMP, PI_CMD_CAB, PI_CMD_CHORUS,
+    PI_CMD_DELAY, PI_CMD_REVERB
+};
+
+typedef struct {
+    uint32_t control;             /* bits 0-7 blocks, 8-9 preset, 10 bypass, 12-16 level, 17-23 reverb mix */
+    uint32_t nam_ready;           /* 1 = NAM 1 has a loaded capture */
+    char     name[PI_NAME_BYTES]; /* the preset's own name */
+} pi_status_t;
+
+/* `pool` is PI_POOL_BYTES, 64-byte aligned. Returns 1 when presets and the NAM capture loaded. */
+int  pi_engine_init(void *pool, size_t bytes);
+void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]); /* signed 24-bit */
+int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */
+void pi_engine_command(unsigned op, unsigned value);
+void pi_engine_status(pi_status_t *out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

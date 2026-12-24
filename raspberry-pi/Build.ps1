@@ -1,3 +1,4 @@
+throw 'v0.5.0 is built on Linux with build.sh. This Windows script still describes v0.4.1 and needs updating for the new engine.'
 $ErrorActionPreference='Stop'
 $outputs=(Resolve-Path "$PSScriptRoot/../..").Path
 $work=(Resolve-Path "$outputs/../work").Path

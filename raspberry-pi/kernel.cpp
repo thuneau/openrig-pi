@@ -96,24 +96,45 @@ static void Bar (char *s, unsigned peak)
 #include <circle/net/netsubsystem.h>
 #include <circle/net/ipaddress.h>
 
-extern "C" void rig_init ();
-extern "C" void rig_process (const s32 *, s32 *, unsigned);
-static const unsigned presets[] = {155,157,159,250};
-static const char *names[] = {"Clean / Twin","Crunch / Plexi","High gain / 5150","Ambient / JC-120"};
+#include <circle/cputhrottle.h>
+#include "engine/pi_engine.h"
+
+static const char Version[] = "0.5.0";
 static const unsigned Bypass=1024;
-static unsigned control=155 | Bypass | (8<<12) | (24<<17);
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
 
-static unsigned Preset(unsigned c,unsigned index)
+// Only core 1 touches the engine. Core 0 (keyboard interrupt and network task) queues commands here.
+static unsigned commands[64], commandHead=0, commandTail=0;
+static bool Post (unsigned op, unsigned value)
 {
-	return (c&0x1F000) | (index<<8) | presets[index] | ((index==3 ? 57u : 24u)<<17);
+	EnterCritical (IRQ_LEVEL);
+	unsigned h=commandHead;
+	bool room=h-Load(commandTail)<64;
+	if(room)
+	{
+		commands[h&63]=op<<8 | value;
+		Store(commandHead,h+1);
+	}
+	LeaveCritical ();
+	return room;
+}
+
+// Core 1 fills the unused copy, then points core 0 to it. It flips at most every 20 ms.
+static pi_status_t snapshot[2];
+static unsigned snapshotNow=0;
+static pi_status_t Status ()
+{
+	pi_status_t s;
+	memcpy(&s,&snapshot[Load(snapshotNow)&1],sizeof s);
+	s.name[sizeof s.name-1]=0;
+	return s;
 }
 
 static void Keys (unsigned char, const unsigned char keys[6])
 {
 	static u8 last[6]={};
-	unsigned c=Load(control);
+	const unsigned c=Status().control;
 	for(unsigned i=0;i<6;i++)
 	{
 		unsigned key=keys[i];
@@ -121,25 +142,21 @@ static void Keys (unsigned char, const unsigned char keys[6])
 		bool held=false;
 		for(auto k:last) if(k==key) held=true;
 		if(held) continue;
-		if(key>=30 && key<=33)
-		{
-			unsigned index=key-30;
-			c=Preset(c,index);
-		}
-		else if(key==47) { if(c>>17) c-=1u<<17; } // [
-        else if(key==48) { if((c>>17)<127) c+=1u<<17; } // ]
-        else if(key==44) c^=Bypass;
-		else if(key==5) c|=Bypass;
-		else if(key==46 || key==87) { if(((c>>12)&31)<16) c+=4096; }
-		else if(key==45 || key==86) { if((c>>12)&31) c-=4096; }
+		const unsigned level=(c>>12)&31,mix=(c>>17)&127;
+		if(key>=30 && key<=33) Post(PI_CMD_PRESET,key-29);
+		else if(key==47) { if(mix) Post(PI_CMD_MIX,mix-1); } // [
+		else if(key==48) { if(mix<127) Post(PI_CMD_MIX,mix+1); } // ]
+		else if(key==44) Post(PI_CMD_BYPASS,c&Bypass?0:1);
+		else if(key==5) Post(PI_CMD_BYPASS,1);
+		else if(key==46 || key==87) { if(level<16) Post(PI_CMD_LEVEL,level+1); }
+		else if(key==45 || key==86) { if(level) Post(PI_CMD_LEVEL,level-1); }
 		else
 		{
 			const unsigned usages[]={10,6,7,4,12,16,23,21}; // G C D A I M T R
-			for(unsigned j=0;j<8;j++) if(key==usages[j]) c^=1u<<j;
+			for(unsigned j=0;j<8;j++) if(key==usages[j]) Post(PI_CMD_GATE+j,c&(1u<<j)?0:1);
 		}
 	}
 	memcpy(last,keys,6);
-	Store(control,c);
 }
 
 static void Peak (unsigned &peak,s32 value)
@@ -162,17 +179,30 @@ static Audio audio;
 class Engine final : public CMultiCoreSupport
 {
 public:
-	Engine (): CMultiCoreSupport (CMemorySystem::Get ()) {}
+	Engine (void *p): CMultiCoreSupport (CMemorySystem::Get ()),pool(p) {}
+	unsigned state=0; // 1 running, 2 failed to start
 	void Run (unsigned core) override
 	{
 		if(core!=1) { for(;;) asm volatile("wfe"); }
 		unsigned pos=0,seq=0;
+		// Started here because the floating-point setup belongs to this core.
+		int ok=pi_engine_init(pool,PI_POOL_BYTES);
+		if(ok) Publish();
+		Store(state,ok?1:2);
+		if(!ok) { for(;;) asm volatile("wfe"); }
 		for(;;)
 		{
-			while(Load(audio.head)-pos<48) asm volatile("wfe");
+			while(Load(audio.head)-pos<48)
+				if(!pi_engine_idle()) asm volatile("wfe"); // preset changes finish between blocks
 			auto &slot=audio.slots[seq++ & 15];
 			unsigned start=CTimer::GetClockTicks();
-			rig_process(slot.in,slot.out,Load(control));
+			for(unsigned t=commandTail;t!=Load(commandHead);)
+			{
+				unsigned c=commands[t&63];
+				Store(commandTail,++t);
+				pi_engine_command(c>>8,c&255);
+			}
+			pi_engine_process(slot.in,slot.out);
 			unsigned dt=CTimer::GetClockTicks()-start;
 			pos+=48;
 			Store(audio.done,pos);
@@ -180,7 +210,16 @@ public:
 			Store(audio.blocks,Load(audio.blocks)+1);
 			if(dt>Load(audio.worst)) Store(audio.worst,dt);
 			if(dt>=1000) Store(audio.late,Load(audio.late)+1);
+			if(seq%20==0) Publish();
 		}
+	}
+private:
+	void *pool;
+	static void Publish ()
+	{
+		unsigned n=(snapshotNow+1)&1;
+		pi_engine_status(&snapshot[n]);
+		Store(snapshotNow,n);
 	}
 };
 
@@ -234,7 +273,7 @@ private:
 	}
 };
 #include "remote.h"
-static char statusJson[768]="{}";
+static char statusJson[1024]="{}";
 static const char site[] =
 #include "dashboard.h"
 ;
@@ -259,7 +298,7 @@ public:
 			if(!GetMultipartFormPart(&header,&packet,&bytes) || !Remote::Apply(packet,bytes,reply))
 				return HTTPBadRequest;
 			if(!reply.GetLength()) reply.Format("{\"ok\":true,\"control\":%u,\"staged\":%u,\"restarting\":%u}",
-				Load(control),unsigned(Remote::staged),unsigned(Remote::restart!=0));
+				Status().control,unsigned(Remote::staged),unsigned(Remote::restart!=0));
 			content=reply;*type="application/json";
 		}
 		else if(!strcmp(path,"/status.json")) {content=statusJson;*type="application/json";}
@@ -272,6 +311,10 @@ public:
 };
 static_assert(sizeof site<8192,"dashboard too large");
 
+#ifdef RIG_SELFTEST // test/selftest.sh: emulated Pi, no USB. Core 0 plays the USB side.
+#include "engine/test/selftest.h"
+#endif
+
 TShutdownMode CKernel::Run ()
 {
 	Remote::card=new CEMMCDevice(&m_Interrupt,&m_Timer,&m_ActLED);
@@ -281,10 +324,22 @@ TShutdownMode CKernel::Run ()
 	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
 	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
 	auto net=new CNetSubSystem(nullptr,nullptr,nullptr,nullptr,"openrig-pi");
+	#ifdef RIG_SELFTEST
+	bool online=false,serving=false; (void)serving;
+#else
 	bool online=net->Initialize(FALSE),serving=false;
-	auto engine=new Engine;
-	rig_init();
+#endif
+	// Circle leaves the Pi 4 at its lowest clock (600 MHz) unless asked.
+	auto speed=new CCPUThrottle(CPUSpeedMaximum);
+	m_Logger.Write(FromKernel,LogNotice,"CPU %u MHz",speed->GetClockRate()/1000000);
+	auto raw=reinterpret_cast<uintptr>(new u8[PI_POOL_BYTES+64]);
+	auto engine=new Engine(reinterpret_cast<void *>((raw+63)&~uintptr(63)));
 	if(!engine->Initialize()) {m_Logger.Write(FromKernel,LogError,"Core start failed");return ShutdownHalt;}
+	for(unsigned i=0;i<100 && !Load(engine->state);i++) m_Scheduler.MsSleep(100);
+	if(Load(engine->state)!=1) {m_Logger.Write(FromKernel,LogError,"OpenRig engine did not start");return ShutdownHalt;}
+#ifdef RIG_SELFTEST
+	return SelfTest(&m_Logger,&m_Scheduler);
+#endif
 	auto monitor=new Monitor;
 	if(m_Options.GetSoundOption()!=32 || monitor->GetHWRXChannels()!=4
 	   || monitor->GetHWTXChannels()!=4 || !monitor->Start())
@@ -295,7 +350,8 @@ TShutdownMode CKernel::Run ()
 	CDevice *logTarget=m_Logger.GetTarget();
 	m_Logger.SetNewTarget(nullptr);
 	m_Screen.Write("\033[H\033[J",6);
-	unsigned prevTime=0,prevBlocks=0;
+	unsigned prevTime=0,prevBlocks=0,ticks=0,mhz=0,celsius=0;
+	bool hot=false;
 	while(monitor->IsActive())
 	{
 		m_Scheduler.MsSleep(100);
@@ -310,14 +366,22 @@ TShutdownMode CKernel::Run ()
 			if(!serving){new Web(net);serving=true;}
 			net->GetConfig()->GetIPAddress()->Format(&ip);
 		}
-		unsigned c=Load(control),idx=(c>>8)&3;
+		if(ticks++%20==0) // every 2 s. Slow down well before the firmware would (80 C).
+		{
+			mhz=speed->GetClockRate()/1000000;
+			celsius=speed->GetTemperature();
+			if(!hot && celsius>=77) { hot=true;speed->SetSpeed(CPUSpeedLow,FALSE); }
+			else if(hot && celsius<=68) { hot=false;speed->SetSpeed(CPUSpeedMaximum,FALSE); }
+		}
+		const pi_status_t st=Status();
+		unsigned c=st.control,idx=(c>>8)&3;
 		unsigned pi=__atomic_exchange_n(&audio.inPeak,0,__ATOMIC_RELAXED);
 		unsigned po=__atomic_exchange_n(&audio.outPeak,0,__ATOMIC_RELAXED);
 		char in[25],out[25];Bar(in,pi);Bar(out,po);
 		unsigned blocks=Load(audio.blocks),time=Load(audio.busy),n=blocks-prevBlocks;
 		unsigned tenths=n?(time-prevTime)/n:0;
 		prevTime=time;prevBlocks=blocks;
-		const char *fx[]={"Gate","Comp","Drive","Amp","Cab","Chorus","Delay","Plate"};
+		const char *fx[]={"Gate","Comp","Drive","NAM","Cab","Chorus","Delay","Reverb"};
 		const char *keys="GCDAIMTR";
 		CString line[2];
 		for(unsigned i=0;i<8;i++){
@@ -328,26 +392,28 @@ TShutdownMode CKernel::Run ()
 		CString json;
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
-			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"0.4.1\",\"trial\":%u,\"staged\":%u}",
-			names[idx],c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
-			audio.dropped,audio.malformed,Load(audio.late),blocks,unsigned(Remote::trial),unsigned(Remote::staged));
+			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u}",
+			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
+			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
+			mhz,celsius,st.nam_ready);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v0.4.1 %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
-			"Plate mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
-			"1 Clean   2 Crunch   3 High gain   4 Ambient\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v%s %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
+			"1 NAM + cab   2 Lead   3 Ambient   4 Crunch   (OpenRig factory presets)\033[K\n"
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
 			" IN [%s] %s\033[K\nOUT [%s] %s\033[K\n"
 			"RX %u  TX %u  FIFO %u frames\033[K\n"
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
-			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u\033[K\n"
+			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u   CPU %u MHz %u C%s\033[K\n"
 			"%s%s\033[K",
-			Remote::trial?"TRIAL":"BASE",c>>17,idx+1,names[idx],c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
+			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,idx+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
-			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,
+			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"));
 		m_Screen.Write((const char*)page,page.GetLength());
 	}

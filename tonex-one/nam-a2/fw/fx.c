@@ -81,7 +81,12 @@ typedef struct {
 
 typedef char fx_ocram_size_check[(sizeof(fx_ocram_t) <= 0x20000u) ? 1 : -1];
 
+#ifdef OPENRIG_PI /* raspberry-pi/engine: ordinary RAM instead of the pedal's fixed OCRAM */
+static fx_ocram_t g_fx_ram __attribute__((aligned(64)));
+#define FXRAM (&g_fx_ram)
+#else
 static fx_ocram_t * const FXRAM = (fx_ocram_t *)0x20200000u;
+#endif
 
 /* Zero-wait-state DTCM: reverb A + second Mod 1 / rotary buffers (~36 KB) */
 typedef struct {

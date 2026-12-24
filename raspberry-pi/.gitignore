@@ -6,3 +6,4 @@
 *.map
 *.a
 owner.h
+engine/build/

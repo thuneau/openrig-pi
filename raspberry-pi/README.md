@@ -1,4 +1,29 @@
-# OpenRig Pi v0.4.1
+# OpenRig Pi v0.5.0 (trial)
+
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. **Not yet tested on a real Pi.** Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+
+## What changed
+
+- `engine/` runs the pedal's firmware files unchanged, apart from three edits guarded by `OPENRIG_PI` (`board.h`, `dsp.h`, `fx.c`). Pedal builds are not affected.
+- NAM captures run on TONE3000's AArch64 engine (`engine/deps`, MIT).
+- Presets 1 to 4 are the pedal's factory presets on its factory capture. Preset 1 also switches on the built-in 4x12 V30 cab.
+- The CPU runs at full speed (v0.4.1 never raised Circle's 600 MHz default). It slows down at 77 C until it is back at 68 C, and the screen says so.
+- Commands reach the engine through a queue, and only core 1 touches it.
+- **A** switches the NAM amp, **R** the reverb, **[** and **]** the reverb mix. The other keys are as before.
+
+## Not there yet
+
+The real OpenRig app cannot connect. `OpenRig-Pi.exe` (v0.4.1) refuses this version: use the keyboard, `rig.cjs` or the browser page. Nothing is saved: presets are the factory ones after each start. Your own captures and IRs cannot be loaded yet.
+
+## Build and test (Linux)
+
+    ./build.sh ../../circle            # kernel8-rpi4.img
+    ./engine/test/run.sh               # the engine under emulation: sound, switching, silence
+    ./engine/test/selftest.sh          # boots the kernel on an emulated Pi 3
+
+Emulation checks behaviour, never speed. Read the CPU load on the Pi: "DSP" is the share of each 1 ms block, "Max" the longest block.
+
+# Older notes: v0.4.1
 
 Pi 4B, Audient EVO 4, 48 kHz, 24-bit USB audio. Based on OpenRig v1.6.0 and Circle evo4 commit 1d425d1. Hardware tested on the Pi 4B and EVO 4.
 

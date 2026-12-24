@@ -80,8 +80,12 @@ void board_din_midi_poll(board_midi_cb_t cb);
 static inline void board_din_midi_poll(board_midi_cb_t cb) { (void)cb; }
 #endif
 
+#ifdef OPENRIG_PI /* raspberry-pi/engine: the ARM system counter, scaled to the pedal's 600 MHz */
+uint32_t board_cycles(void);
+#else
 static inline uint32_t board_cycles(void) {
     return *(volatile uint32_t *)0xE0001004u; /* ARM_DWT_CYCCNT */
 }
+#endif
 
 #endif /* TONEX_BOARD_H */
