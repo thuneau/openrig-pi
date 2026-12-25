@@ -1849,7 +1849,7 @@ pub fn show_duplicate_dialog(ctx: &egui::Context, tonex: &mut TonexManager, out:
             }
         });
         ui.add_space(8.0);
-        ui.label(RichText::new("Pick destination preset slot (copies NAM 1, NAM 2, Cab IRs, Split routing, and full 14-block FX chain):").size(11.5).color(theme::MUTED));
+        ui.label(RichText::new("Pick destination preset slot (copies NAM 1, NAM 2, Cab IRs, Split routing, and the whole effect chain):").size(11.5).color(theme::MUTED));
         ui.add_space(6.0);
 
         let same_setlist = draft.dst_setlist == tonex.active_setlist;
@@ -2907,7 +2907,7 @@ fn show_add_block_button(
     out: &mut Vec<Intent>,
 ) {
     const MAX_BLOCKS_TIP: &str =
-        "Maximum of 16 blocks reached (Input, 14 DSP blocks, Output). Right-click, touch-hold, or press Del on a block to Delete Block and free a slot.";
+        "All 20 blocks are in use. Right-click, touch-hold, or press Del on a block to Delete Block and free a slot.";
     let can_add = tonex.has_free_flow_slot();
     let label = RichText::new("+ Add Block")
         .strong()
@@ -5687,7 +5687,7 @@ fn block_inspector_card(
                     midi_menu::attach(&on_btn, Target::TonexToggleBlock { block: blk }, midi, out);
 
                     // Persistent Stomp Lock (#7): keep this block's ON/OFF state across preset switches
-                    let stomp_locked = (tonex.stomp_lock_mask & (1u16 << blk)) != 0;
+                    let stomp_locked = (tonex.stomp_lock_mask & (1u32 << blk)) != 0;
                     let lock_lbl = if stomp_locked { "Locked" } else { "Lock" };
                     if openrig_core::widgets::choice_chip(
                         ui,

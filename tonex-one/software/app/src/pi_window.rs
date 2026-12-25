@@ -7,6 +7,7 @@ use pod_midi::net::parse_address;
 use std::sync::Mutex;
 
 const FILE: &str = "pi_address.txt";
+static OTHER_VERSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ADDRESS: Mutex<Option<String>> = Mutex::new(None);
 
 /// `host:port`, once known: from `--pi <address>`, else what was typed last.
@@ -18,6 +19,15 @@ pub fn address() -> Option<String> {
         *a = arg.or_else(saved).and_then(|t| parse_address(&t).ok());
     }
     a.clone()
+}
+
+/// The Pi answered, but its version and this app's don't go together.
+pub(crate) fn other_version() -> bool {
+    OTHER_VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_other_version(other: bool) {
+    OTHER_VERSION.store(other, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub(crate) fn set_address(a: String) {
@@ -47,6 +57,17 @@ impl PiWindow {
             return false;
         }
         let mut go = false;
+        if other_version() {
+            egui::Window::new("Update your Raspberry Pi")
+                .collapsible(true)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -48.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(400.0);
+                    ui.label("The Pi is there, but it runs another version than this app. Press \"Pi\" at the top and update it. Your presets stay.");
+                });
+            return false;
+        }
         egui::Window::new("Connect to your Raspberry Pi")
             .collapsible(true)
             .resizable(false)

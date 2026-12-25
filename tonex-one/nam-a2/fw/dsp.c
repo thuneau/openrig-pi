@@ -22,6 +22,7 @@
 #include "nam_plan.h"
 #include "nam_dcb.h"
 #include "sw_keep.h"
+_Static_assert(SW_KEEP_BLOCKS == FX_NUM_BLOCKS, "sw_keep.h is of its own: keep it equal");
 #include "out_route.h"
 #include "hdr_adc.h"
 #include "out_hold.h"
@@ -93,7 +94,7 @@ _Static_assert(sizeof(eq_cut_cfg_t) == 4u, "eq_cut_cfg_t size");
 _Static_assert(sizeof(knob_map_t) == 16u, "knob_map_t size");
 _Static_assert(sizeof(eq_ext_cfg_t) == 32u, "eq_ext_cfg_t size");
 _Static_assert(sizeof(mtap_cfg_t) == 46u, "mtap_cfg_t size");
-_Static_assert(sizeof(tempo_cfg_t) == 16u, "tempo_cfg_t size");
+_Static_assert(sizeof(tempo_cfg_t) == 2u + FX_NUM_BLOCKS, "tempo_cfg_t size");
 _Static_assert(sizeof(dyneq_cfg_t) == 34u, "dyneq_cfg_t size");
 _Static_assert(sizeof(nam_cal_cfg_t) == 10u, "nam_cal_cfg_t size");
 _Static_assert(sizeof(eq_cut_ext_t) == 12u, "eq_cut_ext_t size");
@@ -322,7 +323,7 @@ static uint8_t  g_time_fx_sig_ok = 0u;
 
 static inline uint32_t time_fx_signature(const fx_block_t *fx, const mtap_cfg_t *mt) {
     static const uint8_t slots[FX_ASSIGNABLE_SLOTS] = {
-        FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2
+        FX_SLOT_BLOCKS
     };
     uint32_t h = (fx == g_aud_fx) ? 0x9E3779B9u : 0x517CC1B7u;
     uint32_t meta = ((uint32_t)g_dsp.trails_en)
@@ -751,6 +752,9 @@ static void init_default_split(split_cfg_t *sp, uint8_t lanes[FX_NUM_BLOCKS]) {
     lanes[FX_MOD2]   = LANE_POST;
     lanes[FX_DELAY]  = LANE_POST;
     lanes[FX_REVERB] = LANE_POST;
+#ifdef OPENRIG_PI
+    for (int b = FX_X1; b <= FX_X6; b++) lanes[b] = LANE_POST;
+#endif
 }
 
 static void init_default_fx_chain(preset_slot_t *s) {
@@ -759,6 +763,9 @@ static void init_default_fx_chain(preset_slot_t *s) {
     static const uint8_t DEF_ORDER[FX_NUM_BLOCKS] = {
         FX_GATE, FX_COMP, FX_PITCH, FX_FILTER, FX_DRIVE, FX_NAM2, FX_NAM1,
         FX_CAB1, FX_CAB2, FX_EQ, FX_MOD, FX_MOD2, FX_DELAY, FX_REVERB
+#ifdef OPENRIG_PI
+        , FX_X1, FX_X2, FX_X3, FX_X4, FX_X5, FX_X6
+#endif
     };
     for (int i = 0; i < FX_NUM_BLOCKS; i++) s->chain_order[i] = DEF_ORDER[i];
     init_default_split(&s->split, s->block_lane);
@@ -780,6 +787,9 @@ static void init_default_fx_chain(preset_slot_t *s) {
     s->fx[FX_MOD2]   = (fx_block_t){ 0, 0, { 34, 72, 64, 56 } }; /* 4-Stage Phaser (Phase 90) */
     s->fx[FX_CAB1]   = (fx_block_t){ 0, 1, { 36, 98, 64,  0 } }; /* Cab IR #1 (4x12 V30, bypassed by default) */
     s->fx[FX_CAB2]   = (fx_block_t){ 0, 2, { 36, 98, 64,  0 } }; /* Cab IR #2 (2x12 Greenback, bypassed by default) */
+#ifdef OPENRIG_PI
+    for (int b = FX_X1; b <= FX_X6; b++) s->fx[b] = fx_extra_unused(b);
+#endif
 }
 
 /* Only the (cold) upload / slot-write paths make a new slot */
@@ -1787,7 +1797,7 @@ COLD_TEXT static nam_plan_t nam_plan_for(const fx_block_t *fx_new, int respect_s
         if (!in.want[u]) continue;
         /* a stomp-locked block keeps its live on/off across the switch (dsp_select_slot) */
         fx_block_t b = fx_new[blk[u]];
-        if (respect_stomp_lock && (g_dsp.stomp_lock_mask & (uint16_t)(1u << blk[u])) != 0u) {
+        if (respect_stomp_lock && (g_dsp.stomp_lock_mask & (1u << blk[u])) != 0u) {
             b.enabled = g_dsp.fx[blk[u]].enabled;
         }
         in.audible[u] = (uint8_t)(b.enabled && b.model == 0u);
@@ -2001,7 +2011,7 @@ int dsp_select_slot(int slot) {
         g_dsp.block_lane[i]  = s->block_lane[i];
         g_dsp.fx[i]          = s->fx[i];
         /* Persistent Stomp Lock (#7): keep live ON/OFF state across preset switches when locked */
-        if (g_hw_clock_seen && (g_dsp.stomp_lock_mask & (uint16_t)(1u << i)) != 0u) {
+        if (g_hw_clock_seen && (g_dsp.stomp_lock_mask & (1u << i)) != 0u) {
             g_dsp.fx[i].enabled = prev_en;
         }
     }
@@ -2269,10 +2279,10 @@ int dsp_write_slot_state(int slot, float gain, float bass, float mid, float treb
                          const cab_mic_cfg_t *mics_opt, int defer_live) {
     if (!g_ps_slots || slot < 0 || slot >= DSP_NUM_SLOTS) return 0;
     /* Validate exact permutation of 0..FX_NUM_BLOCKS-1 */
-    uint16_t seen = 0u;
+    uint32_t seen = 0u;
     for (int i = 0; i < FX_NUM_BLOCKS; i++) {
         if (order[i] >= FX_NUM_BLOCKS) return 0;
-        seen |= (uint16_t)(1u << order[i]);
+        seen |= 1u << order[i];
     }
     if (seen != ((1u << FX_NUM_BLOCKS) - 1u)) return 0;
 
@@ -2695,7 +2705,7 @@ COLD_TEXT static void dsp_apply_eq_cut_ext(const eq_cut_ext_t *ext) {
     int primary = fx_slot_index(FX_EQ);
     for (unsigned i = 0; i < EQ_CUT_EXT_MAX; i++) {
         uint8_t sidx = ext->e[i].sidx_slopes & 0x0Fu;
-        if (sidx < (uint8_t)FX_ASSIGNABLE_SLOTS && (int)sidx != primary) {
+        if (sidx < (uint8_t)FX_ASSIGNABLE_SLOTS && (int)sidx != primary && !EQ_CUT_EXT_IS_EMPTY(&ext->e[i])) {
             uint8_t lo_sl = (ext->e[i].sidx_slopes >> 4) & 3u;
             uint8_t hi_sl = (ext->e[i].sidx_slopes >> 6) & 3u;
             fx_set_eq_cut_slot((int)sidx, ext->e[i].lo_cc, ext->e[i].hi_cc, lo_sl, hi_sl);
@@ -2724,9 +2734,9 @@ COLD_TEXT void dsp_set_eq_cut_block(int slot_or_live, uint8_t blk, uint8_t lo_cc
     if (dst->magic != EQ_CUT_EXT_MAGIC) eq_cut_ext_default(dst);
     int idx = -1, free_idx = -1;
     for (int i = 0; i < (int)EQ_CUT_EXT_MAX; i++) {
-        uint8_t s = dst->e[i].sidx_slopes & 0x0Fu;
-        if ((int)s == sidx) { idx = i; break; }
-        if (s == EQ_CUT_EXT_EMPTY && free_idx < 0) free_idx = i;
+        const int empty = EQ_CUT_EXT_IS_EMPTY(&dst->e[i]);
+        if (!empty && (int)(dst->e[i].sidx_slopes & 0x0Fu) == sidx) { idx = i; break; }
+        if (empty && free_idx < 0) free_idx = i;
     }
     int is_off = (lo_cc == EQ_CUT_LO_OFF && hi_cc >= EQ_CUT_HI_OFF && lo_sl == 0u && hi_sl == 0u);
     if (is_off) {
@@ -2982,13 +2992,13 @@ COLD_TEXT int dsp_tempo_tap_free(uint16_t bpm_x10) {
 }
 
 static inline int knob_target_valid(uint8_t blk, uint8_t pid) {
-    if (blk < FX_NUM_BLOCKS && pid < 4u) return 1;
+    if (blk < KNOB_BLOCKS && pid < 4u) return 1;
     if (blk == KNOB_BLK_EXT && pid < KNOB_EXT_COUNT) return 1;
     return 0;
 }
 
 static uint8_t knob_pack_target(uint8_t blk, uint8_t pid) {
-    if (blk < FX_NUM_BLOCKS && pid < 4u) return (uint8_t)((blk << 2) | pid);
+    if (blk < KNOB_BLOCKS && pid < 4u) return (uint8_t)((blk << 2) | pid);
     if (blk == KNOB_BLK_EXT && pid < KNOB_EXT_COUNT) return (uint8_t)(0x40u | (pid & 0x3Fu));
     return KNOB_PACK_BUILTIN;
 }
@@ -3006,7 +3016,7 @@ static knob_target_t knob_unpack_target(uint8_t packed) {
     }
     uint8_t blk = (uint8_t)(packed >> 2);
     uint8_t pid = (uint8_t)(packed & 3u);
-    if (blk < FX_NUM_BLOCKS) {
+    if (blk < KNOB_BLOCKS) {
         t.block = blk;
         t.pidx  = pid;
     }
@@ -3356,10 +3366,10 @@ COLD_TEXT void dsp_set_fx_model(uint8_t block, uint8_t model) {
 
 COLD_TEXT int dsp_set_chain_order(const uint8_t order[FX_NUM_BLOCKS]) {
     /* Validate exact permutation of 0..FX_NUM_BLOCKS-1 */
-    uint16_t seen = 0u;
+    uint32_t seen = 0u;
     for (int i = 0; i < FX_NUM_BLOCKS; i++) {
         if (order[i] >= FX_NUM_BLOCKS) return 0;
-        seen |= (uint16_t)(1u << order[i]);
+        seen |= 1u << order[i];
     }
     if (seen != ((1u << FX_NUM_BLOCKS) - 1u)) return 0;
     for (int i = 0; i < FX_NUM_BLOCKS; i++) g_dsp.chain_order[i] = order[i];

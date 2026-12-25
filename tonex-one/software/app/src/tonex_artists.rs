@@ -271,12 +271,12 @@ fn showcase_as_written() -> TonexSetlist {
         p.fx[FX_DRIVE].model = 0; // TS808
         p.fx[FX_DRIVE].p = [38, 72, 86, 0];
         // Put Pitch Detune Doubler AFTER Cab for iconic 90s rack Eventide stereo spread!
-        p.chain_order = [
+        p.chain_order = crate::tonex::with_extra_blocks([
             FX_GATE as u8, FX_COMP as u8, FX_FILTER as u8, FX_DRIVE as u8,
             FX_NAM2 as u8, FX_NAM1 as u8, FX_CAB1 as u8, FX_CAB2 as u8,
             FX_EQ as u8, FX_PITCH as u8, FX_MOD as u8, FX_MOD2 as u8,
             FX_DELAY as u8, FX_REVERB as u8,
-        ];
+        ]);
         p.fx[FX_PITCH].enabled = true;
         p.fx[FX_PITCH].model = 3; // Detune Doubler (±12 cents)
         p.fx[FX_PITCH].p = [30, 56, 84, 78];

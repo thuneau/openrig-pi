@@ -379,7 +379,7 @@ pub fn category_name(category: u8) -> Option<&'static str> {
     })
 }
 
-/// Block slot `blk`'s name in the protocol: "General 1".."General 10", "Amp 1", "Amp 2", "Cab 1",
+/// Block slot `blk`'s name in the protocol: "General 1".."General 16", "Amp 1", "Amp 2", "Cab 1",
 /// "Cab 2".
 pub fn block_slot_name(blk: usize) -> Option<String> {
     match blk {
@@ -418,7 +418,7 @@ pub fn block_default_category(blk: usize) -> Option<u8> {
     match blk {
         FX_NAM1 | FX_NAM2 => Some(CAT_AMP),
         FX_CAB1 | FX_CAB2 => Some(CAT_CAB),
-        b => fx_block_to_cat(b),
+        b => fx_block_to_cat(crate::tonex::fx_effective_block(b, 0)),
     }
 }
 
@@ -470,11 +470,12 @@ mod tests {
             names,
             [
                 "General 1", "General 2", "General 3", "Amp 1", "Amp 2", "General 4", "General 5", "General 6", "General 7",
-                "General 8", "General 9", "General 10", "Cab 1", "Cab 2"
+                "General 8", "General 9", "General 10", "Cab 1", "Cab 2",
+                "General 11", "General 12", "General 13", "General 14", "General 15", "General 16"
             ]
         );
         let cats: Vec<u8> = (0..FX_NUM_BLOCKS).map(|b| block_default_category(b).unwrap()).collect();
-        assert_eq!(cats, [1, 2, 3, 32, 32, 4, 6, 9, 10, 8, 5, 7, 33, 33]);
+        assert_eq!(cats, [1, 2, 3, 32, 32, 4, 6, 9, 10, 8, 5, 7, 33, 33, 2, 3, 4, 5, 7, 1]);
         assert_eq!(block_slot_name(FX_NUM_BLOCKS), None);
     }
 }

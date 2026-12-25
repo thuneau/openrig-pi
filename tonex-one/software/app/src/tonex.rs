@@ -26,7 +26,7 @@ use pod_midi::tonex::{
     CC_ROUTE, CC_STOMP_HOLD_ACT, CC_STOMP_MODE, CC_TRAILS, CC_TREBLE, CC_TUNER, CC_TUNER_HOLD,
     CC_TUNER_MUTE, CC_USB_REAMP, CC_VOLUME, CC_VOL_FOLLOW, DEFAULT_CHAIN_ORDER, DYNEQ_BANDS, FX_ACOUSTIC,
     FX_CAB1, FX_CAB2, FX_COMP, FX_DELAY, FX_DRIVE, FX_DYNEQ, FX_EQ, FX_FILTER, FX_DRIVE2, FX_FEEDBACK, FX_FREEZE, FX_GATE, FX_MOD,
-    FX_MOD2, FX_NAM1, FX_NAM2, FX_NUM_BLOCKS, FX_PITCH, FX_REVERB, ALL_LOOPS, LOOPER_CLEAR_LOOP,
+    FX_MOD2, FX_NAM1, FX_NAM2, FX_NUM_BLOCKS, FX_PITCH, FX_REVERB, TONEX_BLOCKS, extra_block_unused, is_extra_block, unused_blocks_last, ALL_LOOPS, LOOPER_CLEAR_LOOP,
     LOOPER_CLEAR_SELECTED, LOOPER_LEVEL, LOOPER_PRESS, LOOPER_SELECT, LOOPER_STATE, LOOPER_STOP_ALL, LOOPER_STOP_ONE, LOOPER_TAP,
     LOOPER_TONE_BASS, LOOP_TONE_FLAT, LEGACY_NUM_SLOTS, MAX_NUM_SLOTS, NUM_SLOTS,
 };
@@ -89,21 +89,43 @@ where
     Ok(out)
 }
 
-/// A chain order the app can use: every one of the 14 blocks exactly once.
+/// A chain order the app can use: every one of the blocks exactly once (a 14-block one gets the extra blocks after it).
 fn full_chain_order(v: &[u8]) -> Option<[u8; FX_NUM_BLOCKS]> {
     let mut out = DEFAULT_CHAIN_ORDER;
-    let mut seen = 0u16;
-    if v.len() != FX_NUM_BLOCKS {
+    let mut seen = 0u32;
+    if v.len() != FX_NUM_BLOCKS && v.len() != TONEX_BLOCKS {
         return None;
     }
-    for (i, &b) in v.iter().enumerate() {
+    let extra = (v.len()..FX_NUM_BLOCKS).map(|b| b as u8);
+    for (i, b) in v.iter().copied().chain(extra).enumerate() {
         if (b as usize) >= FX_NUM_BLOCKS {
             return None;
         }
         out[i] = b;
-        seen |= 1u16 << b;
+        seen |= 1u32 << b;
     }
-    (seen == (1u16 << FX_NUM_BLOCKS) - 1).then_some(out)
+    (seen == (1u32 << FX_NUM_BLOCKS) - 1).then_some(out)
+}
+
+/// A chain order written before the Pi's extra blocks: they come after it.
+pub(crate) fn with_extra_blocks(v: [u8; TONEX_BLOCKS]) -> [u8; FX_NUM_BLOCKS] {
+    full_chain_order(&v).unwrap_or(DEFAULT_CHAIN_ORDER)
+}
+
+/// 14 long while the Pi's extra blocks come last and in order: what OpenRig for ToneX reads.
+fn serialize_chain_order<S: serde::Serializer>(v: &[u8; FX_NUM_BLOCKS], s: S) -> Result<S::Ok, S::Error> {
+    let usual = v[TONEX_BLOCKS..].iter().enumerate().all(|(i, &b)| b as usize == TONEX_BLOCKS + i);
+    v[..if usual { TONEX_BLOCKS } else { FX_NUM_BLOCKS }].serialize(s)
+}
+
+fn serialize_block_lanes<S: serde::Serializer>(v: &[u8; FX_NUM_BLOCKS], s: S) -> Result<S::Ok, S::Error> {
+    let usual = v[TONEX_BLOCKS..] == default_block_lanes()[TONEX_BLOCKS..];
+    v[..if usual { TONEX_BLOCKS } else { FX_NUM_BLOCKS }].serialize(s)
+}
+
+fn serialize_fx_blocks<S: serde::Serializer>(v: &[TonexFxBlock; FX_NUM_BLOCKS], s: S) -> Result<S::Ok, S::Error> {
+    let usual = (TONEX_BLOCKS..FX_NUM_BLOCKS).all(|b| extra_block_unused(b, &v[b]));
+    v[..if usual { TONEX_BLOCKS } else { FX_NUM_BLOCKS }].serialize(s)
 }
 
 /// Deserializes legacy 9-block, v2.0 12-block, or v2.1 14-block `chain_order` seamlessly!
@@ -162,7 +184,7 @@ where
 {
     let raw: Vec<TonexFxBlock> = Deserialize::deserialize(de)?;
     let mut out = default_fx_blocks();
-    if raw.len() == FX_NUM_BLOCKS || raw.len() == 12 {
+    if raw.len() == FX_NUM_BLOCKS || raw.len() == TONEX_BLOCKS || raw.len() == 12 {
         for (i, &b) in raw.iter().enumerate() {
             out[i] = b;
         }
@@ -360,9 +382,9 @@ pub struct TonexPreset {
     pub volume: u8,
     pub color_idx: u8,
     pub route_mode: u8,
-    #[serde(default = "default_chain_order", deserialize_with = "deserialize_chain_order")]
+    #[serde(default = "default_chain_order", deserialize_with = "deserialize_chain_order", serialize_with = "serialize_chain_order")]
     pub chain_order: [u8; FX_NUM_BLOCKS],
-    #[serde(default = "default_block_lanes_arr", deserialize_with = "deserialize_block_lanes")]
+    #[serde(default = "default_block_lanes_arr", deserialize_with = "deserialize_block_lanes", serialize_with = "serialize_block_lanes")]
     pub block_lane: [u8; FX_NUM_BLOCKS],
     #[serde(default)]
     pub split: TonexSplitCfg,
@@ -413,7 +435,7 @@ pub struct TonexPreset {
     /// FW v1.3.52). All Free: nothing synced, nothing written.
     #[serde(default, skip_serializing_if = "TonexTempoCfg::is_free")]
     pub tempo: TonexTempoCfg,
-    #[serde(default = "default_fx_blocks_vec", deserialize_with = "deserialize_fx_blocks")]
+    #[serde(default = "default_fx_blocks_vec", deserialize_with = "deserialize_fx_blocks", serialize_with = "serialize_fx_blocks")]
     pub fx: [TonexFxBlock; FX_NUM_BLOCKS],
     /// What each block's other types were set to in this preset (v1.4.87, on the pedal from FW
     /// v1.3.55): the pedal's own records, kept as they are ([`type_mem`]).
@@ -1673,7 +1695,7 @@ struct PresetBank {
     #[serde(default)]
     stomp_hold_action: u8,
     #[serde(default)]
-    stomp_lock_mask: u16,
+    stomp_lock_mask: u32,
     #[serde(default = "default_vol_follow")]
     tuner_mute: bool,
     #[serde(default = "default_vol_follow")]
@@ -2708,7 +2730,7 @@ pub struct TonexManager {
     /// 0 = Tuner (default), 1 = Bypass (CC 34, persisted on pedal).
     pub stomp_hold_action: u8,
     /// Persistent Stomp Lock bitmask: bit `blk` preserves `fx[blk].enabled` across preset switches.
-    pub stomp_lock_mask: u16,
+    pub stomp_lock_mask: u32,
     /// Focused block in Mode 4 Pedalboard Mode (CC 35).
     pub pb_focus: u8,
     pub tuner_mute: bool,
@@ -2906,7 +2928,7 @@ pub struct TonexManager {
     hw_block_peaks: [f32; FX_NUM_BLOCKS],
     has_block_peaks: bool,
     /// Compressor meters per assignable slot (fx_slot_index order), with meter ballistics.
-    comp_meter: [pod_midi::tonex_comp::CompMeter; 10],
+    comp_meter: [pod_midi::tonex_comp::CompMeter; pod_midi::tonex::FX_SLOTS],
     pub backup_job: Option<crate::flash_backup::StockBackupJob>,
     pub flash_op_job: Option<crate::flash_ops::FlashOpJob>,
     pub demo_connected: bool,
@@ -3220,7 +3242,7 @@ impl TonexManager {
 
             fx: default_fx_blocks(),
             empty_blocks: [false; FX_NUM_BLOCKS],
-            removed_blocks: [false; FX_NUM_BLOCKS],
+            removed_blocks: std::array::from_fn(is_extra_block),
             selected_node: TonexSelection::Block(FX_NAM1),
             scroll_to_node: false,
             // Focused: the clicked block's settings get the whole inspector (short screens).
@@ -4177,7 +4199,7 @@ impl TonexManager {
         self.knob_mode = snap.knob_mode;
         self.fx = snap.fx;
         self.empty_blocks = [false; FX_NUM_BLOCKS];
-        self.removed_blocks = [false; FX_NUM_BLOCKS];
+        self.removed_blocks = std::array::from_fn(|b| extra_block_unused(b, &self.fx[b]));
         self.types.live = snap.type_mem.clone();
         self.live_cab_ir = snap.cab_ir.clone();
         self.live_cab_ir_name = snap.cab_ir_name.clone();
@@ -7238,6 +7260,9 @@ impl TonexManager {
             }
         }
         self.fx = st.blocks;
+        for b in (0..FX_NUM_BLOCKS).filter(|&b| is_extra_block(b)) {
+            self.removed_blocks[b] = extra_block_unused(b, &self.fx[b]);
+        }
         self.gain = st.blocks[FX_NAM1].p[0];
         self.bass = st.blocks[FX_EQ].p[0];
         self.mid = st.blocks[FX_EQ].p[1];
@@ -10047,12 +10072,12 @@ impl TonexManager {
             }
             TonexIntent::ToggleStompLock(blk) => {
                 if blk < FX_NUM_BLOCKS {
-                    self.stomp_lock_mask ^= 1u16 << blk;
+                    self.stomp_lock_mask ^= 1u32 << blk;
                     self.save_bank();
                     if let Some(dev) = self.device.as_mut() {
                         let _ = dev.set_stomp_lock_mask(self.stomp_lock_mask);
                     }
-                    let locked = (self.stomp_lock_mask & (1u16 << blk)) != 0;
+                    let locked = (self.stomp_lock_mask & (1u32 << blk)) != 0;
                     let eff = fx_effective_block(blk, self.fx[blk].model);
                     let name = block_category_title(eff);
                     self.status = Some(if locked {
@@ -10391,6 +10416,7 @@ impl TonexManager {
                                 for (i, b) in v.into_iter().enumerate() {
                                     self.chain_order[i] = b;
                                 }
+                                self.unused_blocks_last();
                                 let ord = self.chain_order;
                                 if let Some(dev) = self.live_device() {
                                     let _ = dev.set_fx_order(&ord);
@@ -10586,6 +10612,7 @@ impl TonexManager {
                         for (i, b) in v.into_iter().enumerate() {
                             self.chain_order[i] = b;
                         }
+                        self.unused_blocks_last();
                         let ord = self.chain_order;
                         if let Some(dev) = self.live_device() {
                             let _ = dev.set_fx_order(&ord);
@@ -11609,6 +11636,7 @@ impl TonexManager {
             for (i, b) in v.into_iter().enumerate() {
                 self.chain_order[i] = b;
             }
+            self.unused_blocks_last();
             let ord = self.chain_order;
             if let Some(dev) = self.live_device() {
                 let _ = dev.set_fx_order(&ord);
@@ -11642,6 +11670,7 @@ impl TonexManager {
         for (i, b) in v.into_iter().enumerate() {
             self.chain_order[i] = b;
         }
+        self.unused_blocks_last();
         let ord = self.chain_order;
         if let Some(dev) = self.live_device() {
             let _ = dev.set_fx_order(&ord);
@@ -11657,6 +11686,7 @@ impl TonexManager {
             self.chain_order.iter().position(|&x| x as usize == b),
         ) {
             self.chain_order.swap(ia, ib);
+            self.unused_blocks_last();
             let ord = self.chain_order;
             if let Some(dev) = self.live_device() {
                 let _ = dev.set_fx_order(&ord);
@@ -11673,18 +11703,20 @@ impl TonexManager {
 
     fn find_spare_assignable_slot(&self, preferred_cat: usize) -> Option<usize> {
         let is_free = |b: usize| fx_is_assignable(b) && !self.fx[b].enabled && !self.empty_blocks[b];
-        (0..FX_NUM_BLOCKS)
+        // The ToneX's own blocks first: a preset that fits in them also loads there.
+        (0..TONEX_BLOCKS)
             .find(|&b| {
                 is_free(b)
                     && self.removed_blocks[b]
                     && fx_effective_block(b, self.fx[b].model) == preferred_cat
             })
-            .or_else(|| (0..FX_NUM_BLOCKS).find(|&b| is_free(b) && self.removed_blocks[b]))
+            .or_else(|| (0..TONEX_BLOCKS).find(|&b| is_free(b) && self.removed_blocks[b]))
             .or_else(|| {
-                (0..FX_NUM_BLOCKS)
+                (0..TONEX_BLOCKS)
                     .find(|&b| is_free(b) && fx_effective_block(b, self.fx[b].model) == preferred_cat)
             })
-            .or_else(|| (0..FX_NUM_BLOCKS).find(|&b| is_free(b)))
+            .or_else(|| (0..TONEX_BLOCKS).find(|&b| is_free(b)))
+            .or_else(|| (TONEX_BLOCKS..FX_NUM_BLOCKS).find(|&b| is_free(b)))
     }
 
     fn is_flow_slot_free(&self, b: usize) -> bool {
@@ -11693,8 +11725,8 @@ impl TonexManager {
             && (self.removed_blocks[b] || openrig_core::ui_prefs::flow_active_only(&self.ctx, "tonex"))
     }
 
-    /// True when at least one of the 14 hardware DSP slots is available for `+ Add Block` or
-    /// `Insert After` (all 14 occupied plus Input and Output = 16 blocks max).
+    /// True when at least one of the 20 blocks is available for `+ Add Block` or
+    /// `Insert After` (all 20 used, plus Input and Output).
     pub fn has_free_flow_slot(&self) -> bool {
         (0..FX_NUM_BLOCKS).any(|b| self.is_flow_slot_free(b))
     }
@@ -11702,15 +11734,16 @@ impl TonexManager {
     /// Adds a blank placeholder block right after `after_block` (or right after Input if none).
     fn add_empty_flow_block(&mut self, after_block: Option<usize>) {
         let fixed = [FX_NAM2, FX_CAB2, FX_NAM1, FX_CAB1];
-        let assignable = (0..FX_NUM_BLOCKS).filter(|&b| fx_is_assignable(b));
+        let assignable = (0..TONEX_BLOCKS).filter(|&b| fx_is_assignable(b));
         let mut slots = assignable.chain(fixed);
         let slot = slots
             .clone()
             .find(|&b| self.removed_blocks[b] && self.is_flow_slot_free(b))
-            .or_else(|| slots.find(|&b| self.is_flow_slot_free(b)));
+            .or_else(|| slots.find(|&b| self.is_flow_slot_free(b)))
+            .or_else(|| (TONEX_BLOCKS..FX_NUM_BLOCKS).find(|&b| self.is_flow_slot_free(b)));
         let Some(slot) = slot else {
             self.status = Some(
-                "All 14 blocks are visible - remove a block first or change an existing block's Type."
+                "All 20 blocks are in use - remove a block first or change an existing block's Type."
                     .into(),
             );
             return;
@@ -11744,7 +11777,7 @@ impl TonexManager {
         } else if fx_slot_can_run(target_cat_block) {
             let Some(s) = self.find_spare_assignable_slot(target_cat_block) else {
                 self.status = Some(
-                    "All 10 FX slots are active - remove a block first or change an existing block's Type."
+                    "All 16 effect blocks are in use - remove a block first or change an existing block's Type."
                         .into(),
                 );
                 return;
@@ -11817,6 +11850,49 @@ impl TonexManager {
         if self.fx[block].enabled {
             self.set_fx_enable(block, false);
         }
+        if is_extra_block(block) {
+            self.forget_extra_block(block);
+        }
+    }
+
+    /// Unused extra blocks stay behind the chain: they never sit between two that play.
+    fn unused_blocks_last(&mut self) {
+        let mut fx = self.fx;
+        for (b, f) in fx.iter_mut().enumerate() {
+            f.enabled |= self.empty_blocks[b]; // a block being added has its place
+        }
+        unused_blocks_last(&mut self.chain_order, &fx);
+    }
+
+    /// A deleted extra block goes back to how it was before anyone used it, so that a preset
+    /// without them is an ordinary 14-block one again.
+    fn forget_extra_block(&mut self, block: usize) {
+        let clean = default_fx_blocks()[block];
+        let old = std::mem::replace(&mut self.fx[block], clean);
+        self.block_lane[block] = pod_midi::tonex::LANE_POST;
+        self.tempo.set(block, TempoSubdiv::Free);
+        self.v16_extras.fx_out_vol[block] = pod_midi::tonex::FX_OUT_VOL_UNITY;
+        self.v16_extras.fx_ext_p[block] = [0; 4];
+        self.eq_cut_ext.set(pod_midi::tonex::TonexEqBlockCut::off(block as u8));
+        self.eq_ext.blocks.remove(&block);
+        self.dyneq.blocks[block] = None;
+        self.types.live.retain(|r| r.block as usize != block);
+        self.unused_blocks_last();
+        let (ord, sp, lanes, tempo) = (self.chain_order, self.split, self.block_lane, self.tempo);
+        if let Some(dev) = self.live_device() {
+            if old.model != clean.model {
+                let _ = dev.set_fx_model(block as u8, clean.model);
+            }
+            for (i, v) in clean.p.iter().enumerate() {
+                let _ = dev.set_fx_param(block as u8, i as u8, *v);
+            }
+            let _ = dev.set_v16_fx_out_vol(None, block as u8, pod_midi::tonex::FX_OUT_VOL_UNITY);
+            let _ = dev.set_v16_fx_ext_p(None, block as u8, [0; 4]);
+            let _ = dev.set_eq_block_cut(0x7F, block as u8, 0, 127, 0, 0);
+            let _ = dev.set_fx_order(&ord);
+            let _ = dev.set_split_cfg(&sp, &lanes);
+            let _ = dev.set_tempo_sync(0x7F, &tempo);
+        }
     }
 
     fn prompt_delay_enable(&mut self, slot: usize) -> bool {
@@ -11887,7 +11963,7 @@ impl TonexManager {
 
         let Some(slot) = self.flow_fx_slot(block, target_cat_block) else {
             self.status = Some(
-                "All 10 FX slots are active - remove a block first to switch this slot to an FX type."
+                "All 16 effect blocks are in use - remove a block first to switch this slot to an FX type."
                     .into(),
             );
             return;
@@ -13148,6 +13224,15 @@ fn connect_own_pedal(
         if !has_telemetry(&events) {
             std::thread::spawn(move || drop(ports));
             return Err(format!("{address} answered, but not as OpenRig. Does the Pi run v0.6 or later?"));
+        }
+        // A Pi with another chain length saves and reports presets in another shape: this app must
+        // not write to it. Its Pi menu works all the same (HTTP), and that is where it's updated.
+        let blocks = ports.pi_blocks(Duration::from_millis(1500));
+        let other = blocks.is_some_and(|b| b as usize != FX_NUM_BLOCKS);
+        crate::pi_window::set_other_version(other);
+        if other {
+            std::thread::spawn(move || drop(ports));
+            return Err(format!("The Pi at {address} runs another version than this app"));
         }
         return Ok((ports.open(), events));
     }
@@ -16222,11 +16307,71 @@ mod undo_tests {
     }
 
     #[test]
+    fn effects_beyond_the_tonex_ones_use_the_extra_blocks_and_leave_no_trace() {
+        let mut mgr = TonexManager::new(egui::Context::default());
+        openrig_core::ui_prefs::set_flow_active_only(&mgr.ctx, "tonex", true);
+        for b in 0..FX_NUM_BLOCKS {
+            mgr.fx[b].enabled = false;
+        }
+        let before = serde_json::to_value(mgr.live_preset(0)).unwrap();
+        assert_eq!(before["fx"].as_array().unwrap().len(), TONEX_BLOCKS);
+        let mut added = vec![];
+        for i in 0..16 {
+            mgr.apply(TonexIntent::AddFlowBlock { target_cat_block: FX_DRIVE, after_block: added.last().copied() });
+            let TonexSelection::Block(b) = mgr.selected_node else { panic!("nothing added") };
+            assert!(mgr.fx[b].enabled && fx_effective_block(b, mgr.fx[b].model) == FX_DRIVE);
+            assert!(!added.contains(&b) && is_extra_block(b) == (i >= 10), "{i}: block {b}");
+            added.push(b);
+        }
+        mgr.apply(TonexIntent::AddFlowBlock { target_cat_block: FX_DRIVE, after_block: None });
+        assert!(mgr.status.as_ref().unwrap().contains("in use"));
+        let at = |m: &TonexManager, b: usize| m.chain_order.iter().position(|&x| x as usize == b).unwrap();
+        assert!(added.windows(2).all(|w| at(&mgr, w[1]) == at(&mgr, w[0]) + 1), "in the order they were added");
+        // It survives a file whole.
+        let long = mgr.live_preset(0);
+        let back: TonexPreset = serde_json::from_str(&serde_json::to_string(&long).unwrap()).unwrap();
+        assert_eq!((back.chain_order, back.fx, back.block_lane), (long.chain_order, long.fx, long.block_lane));
+        // Deleting the extra ones again leaves an ordinary preset, whatever was done with them.
+        mgr.apply(TonexIntent::SetFxParam { block: 14, pidx: 1, value: 99 });
+        for &b in &added[10..] {
+            mgr.apply(TonexIntent::RemoveFlowBlock(b));
+            assert!(mgr.removed_blocks[b]);
+        }
+        let v = serde_json::to_value(mgr.live_preset(0)).unwrap();
+        for k in ["fx", "chain_order", "block_lane"] {
+            assert_eq!(v[k].as_array().unwrap().len(), TONEX_BLOCKS, "{k}");
+        }
+    }
+
+    #[test]
+    fn a_tonex_preset_keeps_its_form() {
+        let mut p = TonexPreset::default();
+        p.v16_extras.fx_out_vol[FX_REVERB] = 90;
+        p.dyneq.set_block(FX_EQ, Default::default());
+        p.tempo.set(FX_DELAY, TempoSubdiv::Quarter);
+        p.chain_order.swap(0, 13);
+        let v = serde_json::to_value(&p).unwrap();
+        for l in [&v["fx"], &v["chain_order"], &v["block_lane"], &v["tempo"], &v["v16_extras"]["fx_out_vol"], &v["v16_extras"]["fx_ext_p"], &v["dyneq"]["blocks"]] {
+            assert_eq!(l.as_array().unwrap().len(), TONEX_BLOCKS, "{l}");
+        }
+        let q: TonexPreset = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!((q.chain_order, q.fx, q.dyneq, q.tempo, q.v16_extras), (p.chain_order, p.fx, p.dyneq, p.tempo, p.v16_extras));
+        assert_eq!(serde_json::to_value(&q).unwrap(), v);
+        p.fx[17].enabled = true;
+        p.v16_extras.fx_ext_p[17] = [1, 2, 3, 4];
+        p.tempo.set(17, TempoSubdiv::Quarter);
+        p.dyneq.set_block(17, Default::default());
+        let q: TonexPreset = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!((q.fx, q.dyneq, q.tempo, q.v16_extras), (p.fx, p.dyneq, p.tempo, p.v16_extras));
+    }
+
+    #[test]
     fn flow_all_reuses_only_deleted_slots() {
         let mut mgr = TonexManager::new(egui::Context::default());
         mgr.fx[FX_GATE].enabled = false;
         mgr.fx[FX_NAM1].enabled = true;
         let gate = mgr.fx[FX_GATE];
+        mgr.removed_blocks = [false; FX_NUM_BLOCKS]; // the Pi's extra blocks are in use too
         let order = mgr.chain_order;
         assert!(!mgr.has_free_flow_slot());
         mgr.add_empty_flow_block(None);

@@ -74,6 +74,36 @@
       "id": 13,
       "slot": "Cab 2",
       "default_category": 33
+    },
+    {
+      "id": 14,
+      "slot": "General 11",
+      "default_category": 2
+    },
+    {
+      "id": 15,
+      "slot": "General 12",
+      "default_category": 3
+    },
+    {
+      "id": 16,
+      "slot": "General 13",
+      "default_category": 4
+    },
+    {
+      "id": 17,
+      "slot": "General 14",
+      "default_category": 5
+    },
+    {
+      "id": 18,
+      "slot": "General 15",
+      "default_category": 7
+    },
+    {
+      "id": 19,
+      "slot": "General 16",
+      "default_category": 1
     }
   ],
   "categories": [

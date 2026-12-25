@@ -71,7 +71,7 @@ pub enum BundlePayload {
         #[serde(default)]
         stomp_hold_action: u8,
         #[serde(default)]
-        stomp_lock_mask: u16,
+        stomp_lock_mask: u32,
         #[serde(default)]
         global_knobs: pod_midi::tonex::TonexKnobMap,
     },
@@ -759,9 +759,9 @@ mod tests {
     fn eq_blocks_deserializer_rejects_out_of_range_and_duplicate_keys() {
         use crate::tonex::TonexEqExtSet;
         let base_json = serde_json::to_string(&openrig_core::views::eq_panel::MultiBandEqCfg::default()).unwrap();
-        let out_of_range = format!(r#"{{"blocks":{{"14":{base_json}}}}}"#);
+        let out_of_range = format!(r#"{{"blocks":{{"20":{base_json}}}}}"#);
         let err = serde_json::from_str::<TonexEqExtSet>(&out_of_range).unwrap_err();
-        assert!(err.to_string().contains("invalid EQ block index 14"), "got: {err}");
+        assert!(err.to_string().contains("invalid EQ block index 20"), "got: {err}");
 
         let dup = format!(r#"{{"blocks":{{"05":{base_json},"5":{base_json}}}}}"#);
         let err = serde_json::from_str::<TonexEqExtSet>(&dup).unwrap_err();

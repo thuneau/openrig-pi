@@ -52,12 +52,14 @@ int main(void) {
     for (int round = 0; round < 400 && !bad; round++) {
         nh = 0; memcpy(hist[nh++], mem, PI_STORE_BYTES);
         int done = 0, back = 0; /* hist index of the last finished save */
-        left = 3 + (long)rnd(120); dead = 0;
-        while (!dead && nh < 60) {
+        const int calm = (int)rnd(2); /* saves, and is switched off much later */
+        left = calm ? -1 : 3 + (long)rnd(120); dead = 0;
+        while (!dead && nh < (calm ? 4 : 60)) {
             /* one message's worth of changes, the copier running in between */
             int k = 1 + (int)rnd(12);
             for (int i = 0; i < k; i++) {
                 uint8_t d[4096]; uint32_t n = rnd(3) ? 4096 : 1 + rnd(4096); memset(d, (int)rnd(256), n); d[0] = (uint8_t)rnd(256);
+                if (rnd(2)) { n = 4096; uint32_t c = qspi_crc32(d, 4092); memcpy(d + 4092, &c, 4); } /* as presets are: every such sector has the same CRC */
                 if (!pi_store_put(rnd(3) ? rnd(40) : rnd(PI_STORE_SECTORS), d, n)) break;
                 if (!rnd(3)) (void)pi_store_step();
             }
@@ -69,8 +71,9 @@ int main(void) {
                 if (pi_store_saves() != s0) done = nh - 1;
             }
         }
+        if (calm) { while (pi_store_step() > 0) {} done = nh - 1; }
         for (int i = 0; i < nw; i++) free(w[i].d);
-        nw = 0; cuts++; left = -1; dead = 0;
+        nw = 0; cuts += !calm; left = -1; dead = 0;
         pi_store_settle();
         memset(mem, 0xA5, PI_STORE_BYTES);
         int r = pi_store_open(&io);

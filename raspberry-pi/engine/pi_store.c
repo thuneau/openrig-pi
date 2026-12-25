@@ -83,10 +83,17 @@ int pi_store_open(const pi_store_io_t *io) {
     }
     for (int f = 0; f < 2; f++) if (!good[f]) memset(&g_head[f], 0, sizeof(head_t));
     memset(g_pend, 0, sizeof g_pend);
+    memset(g_dirty, 0, sizeof g_dirty);
     g_newest = from < 0 ? 1 : from;
     if (from >= 0)
-        for (uint32_t s = 0; s < PI_STORE_SECTORS; s++)
-            g_pend[!from][s] = g_head[0].crc[s] != g_head[1].crc[s];
+        for (uint32_t s = 0; s < PI_STORE_SECTORS; s++) {
+            /* The same CRC doesn't mean the same content: presets and captures end with a CRC of their
+             * own, and the CRC of anything that does is always the same number. So look. */
+            uint8_t diff = g_head[0].crc[s] != g_head[1].crc[s];
+            if (!diff && g_head[from].crc[s])
+                diff = !g_io.read(!from, PI_STORE_HEAD + s * PI_SECTOR, g_buf, PI_SECTOR) || memcmp(g_buf, pi_store_sector(s), PI_SECTOR) != 0;
+            g_pend[!from][s] = diff;
+        }
     g_do = IDLE;
     g_saves = 0u;
     ST(g_on, 1u);

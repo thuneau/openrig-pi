@@ -158,7 +158,10 @@ impl TonexTempoCfg {
 /// Saved as the firmware's numbers, one per block.
 impl Serialize for TonexTempoCfg {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.to_wire().serialize(s)
+        // 14 long while the Pi's extra blocks follow nothing, as OpenRig for ToneX writes it
+        let w = self.to_wire();
+        let n = if w[crate::tonex::TONEX_BLOCKS..].iter().any(|&d| d != 0) { FX_NUM_BLOCKS } else { crate::tonex::TONEX_BLOCKS };
+        w[..n].serialize(s)
     }
 }
 

@@ -146,6 +146,127 @@ COLD_TEXT static int ps_rec_valid(const preset_v2_t *r) {
     return ps_rec_crc(r) == r->crc32;
 }
 
+#ifdef OPENRIG_PI
+/* On the card a preset keeps the layout it had with 14 blocks, which older versions read and write:
+ * the six blocks more go into its free bytes. A preset without them (another magic there) gets six
+ * empty ones. In memory everything is one list of FX_NUM_BLOCKS. */
+#define DISK_BLOCKS 14
+#define DISK_SLOTS  10
+#define DISK_MORE   (FX_NUM_BLOCKS - DISK_BLOCKS)
+#define DISK_MAGIC  0x30326250u /* "Pb20" */
+typedef struct {
+    uint32_t magic; uint16_t format_ver, flags;
+    uint8_t head[offsetof(preset_slot_t, chain_order)];
+    uint8_t order[DISK_BLOCKS], lane[DISK_BLOCKS];
+    split_cfg_t split; cab_mic_cfg_t mic[CAB_NUM_UNITS]; fx_block_t fx[DISK_BLOCKS];
+    fx_tone_cfg_t fx_tone; eq_cut_cfg_t eq_cut; knob_map_t knobs; eq_ext_cfg_t eq_ext; mtap_cfg_t mtap;
+    uint8_t tempo_magic, div[DISK_BLOCKS], tempo_rsv;
+    dyneq_cfg_t dyneq; nam_cal_cfg_t nam_cal; eq_cut_ext_t eq_cut_ext;
+    uint8_t rev_ext, pad_blk;
+    uint16_t blk_eq_mask; eq_ext_cfg_t blk_eq[DISK_SLOTS];
+    uint16_t blk_dyneq_mask; dyneq_cfg_t blk_dyneq[DISK_SLOTS];
+    uint8_t looper_pos, vol[DISK_BLOCKS], ext[DISK_BLOCKS][4];
+    env_trig_cfg_t trig;
+    uint8_t after[2]; /* the old struct ended on an even 4 */
+    uint32_t more_magic;
+    uint8_t  more_order[FX_NUM_BLOCKS], more_lane[DISK_MORE], more_div[DISK_MORE], more_vol[DISK_MORE], more_ext[DISK_MORE][4];
+    fx_block_t more_fx[DISK_MORE];
+    uint16_t more_eq_mask, more_dyneq_mask;
+    eq_ext_cfg_t more_eq[DISK_MORE]; dyneq_cfg_t more_dyneq[DISK_MORE];
+} ps_disk_t;
+/* Where v0.17 and everything before it had these. */
+_Static_assert(offsetof(ps_disk_t, order) == 59 && offsetof(ps_disk_t, lane) == 73 && offsetof(ps_disk_t, fx) == 120, "old preset layout");
+_Static_assert(offsetof(ps_disk_t, tempo_magic) == 310 && offsetof(ps_disk_t, blk_eq) == 386 && offsetof(ps_disk_t, blk_dyneq) == 708, "old preset layout");
+_Static_assert(offsetof(ps_disk_t, vol) == 1049 && offsetof(ps_disk_t, ext) == 1063 && offsetof(ps_disk_t, trig) == 1119, "old preset layout");
+_Static_assert(offsetof(ps_disk_t, more_magic) == 1132 && sizeof(ps_disk_t) <= PRESET_V2_SLOT_BYTES - 4u, "fits the free bytes");
+#define SAME(X) X(magic, magic) X(format_ver, format_ver) X(flags, flags) X(split, base.split) X(mic, base.cab_mic) \
+    X(fx_tone, fx_tone) X(eq_cut, eq_cut) X(knobs, knobs) X(eq_ext, eq_ext) X(mtap, mtap) X(tempo_magic, tempo.magic) \
+    X(tempo_rsv, tempo.rsv) X(dyneq, dyneq) X(nam_cal, nam_cal) X(eq_cut_ext, eq_cut_ext) X(rev_ext, rev_ext) \
+    X(pad_blk, pad_blk) X(looper_pos, looper_pos) X(trig, env_trig)
+#define LISTS(X) X(lane, base.block_lane) X(fx, base.fx) X(div, tempo.div) X(vol, fx_out_vol) X(ext, fx_ext_p)
+static uint8_t g_disk_tmp[PRESET_V2_SLOT_BYTES] __attribute__((aligned(8)));
+
+COLD_TEXT static uint32_t ps_disk_crc(const uint8_t *d) { return g_ops.crc32(d, PRESET_V2_SLOT_BYTES - 4u); }
+
+/* `r` as it is in memory -> as it goes to the card, in place, with its checksum. */
+COLD_TEXT static void ps_to_disk(preset_v2_t *r) {
+    preset_v2_t *m = (preset_v2_t *)g_disk_tmp;
+    memcpy(m, r, sizeof *m);
+    memset(r, 0, sizeof *r);
+    ps_disk_t *d = (ps_disk_t *)(void *)r;
+    memcpy(d->head, &m->base, sizeof d->head);
+#define X(a, b) memcpy(&d->a, &m->b, sizeof d->a);
+    SAME(X)
+#undef X
+#define X(a, b) memcpy(d->a, m->b, sizeof d->a); memcpy(d->more_##a, &m->b[DISK_BLOCKS], sizeof d->more_##a);
+    LISTS(X)
+#undef X
+    int n = 0;
+    for (int i = 0; i < FX_NUM_BLOCKS; i++) if (m->base.chain_order[i] < DISK_BLOCKS && n < DISK_BLOCKS) d->order[n++] = m->base.chain_order[i];
+    memcpy(d->more_order, m->base.chain_order, sizeof d->more_order);
+    d->blk_eq_mask = (uint16_t)(m->blk_eq_mask & ((1u << DISK_SLOTS) - 1u));
+    d->blk_dyneq_mask = (uint16_t)(m->blk_dyneq_mask & ((1u << DISK_SLOTS) - 1u));
+    memcpy(d->blk_eq, m->blk_eq, sizeof d->blk_eq);
+    memcpy(d->blk_dyneq, m->blk_dyneq, sizeof d->blk_dyneq);
+    d->more_eq_mask = (uint16_t)(m->blk_eq_mask >> DISK_SLOTS);
+    d->more_dyneq_mask = (uint16_t)(m->blk_dyneq_mask >> DISK_SLOTS);
+    memcpy(d->more_eq, &m->blk_eq[DISK_SLOTS], sizeof d->more_eq);
+    memcpy(d->more_dyneq, &m->blk_dyneq[DISK_SLOTS], sizeof d->more_dyneq);
+    d->more_magic = DISK_MAGIC;
+    const uint32_t c = ps_disk_crc((const uint8_t *)r);
+    memcpy((uint8_t *)r + PRESET_V2_SLOT_BYTES - 4u, &c, 4u);
+}
+
+/* The other way. Returns 0, and leaves `r` as it is, when it isn't a sound preset. */
+COLD_TEXT static int ps_from_disk(preset_v2_t *r) {
+    uint32_t c, valid;
+    memcpy(g_disk_tmp, r, sizeof *r);
+    const ps_disk_t *d = (const ps_disk_t *)(const void *)g_disk_tmp;
+    memcpy(&c, g_disk_tmp + PRESET_V2_SLOT_BYTES - 4u, 4u);
+    memcpy(&valid, d->head + offsetof(preset_slot_t, valid), 4u);
+    if (d->magic != PRESET_V2_REC_MAGIC || d->format_ver != PRESET_V2_REC_VER || valid != PS_SLOT_VALID_MAGIC || ps_disk_crc(g_disk_tmp) != c) return 0;
+    memset(r, 0, sizeof *r);
+    memcpy(&r->base, d->head, sizeof d->head);
+#define X(a, b) memcpy(&r->b, &d->a, sizeof d->a);
+    SAME(X)
+#undef X
+#define X(a, b) memcpy(r->b, d->a, sizeof d->a);
+    LISTS(X)
+#undef X
+    r->blk_eq_mask = d->blk_eq_mask;
+    r->blk_dyneq_mask = d->blk_dyneq_mask;
+    memcpy(r->blk_eq, d->blk_eq, sizeof d->blk_eq);
+    memcpy(r->blk_dyneq, d->blk_dyneq, sizeof d->blk_dyneq);
+    uint32_t seen = 0u;
+    if (d->more_magic == DISK_MAGIC) {
+        for (int i = 0; i < FX_NUM_BLOCKS; i++) if (d->more_order[i] < FX_NUM_BLOCKS) seen |= 1u << d->more_order[i];
+    }
+    if (seen == (1u << FX_NUM_BLOCKS) - 1u) {
+        memcpy(r->base.chain_order, d->more_order, sizeof d->more_order);
+#define X(a, b) memcpy(&r->b[DISK_BLOCKS], d->more_##a, sizeof d->more_##a);
+        LISTS(X)
+#undef X
+        r->blk_eq_mask |= (uint16_t)(d->more_eq_mask << DISK_SLOTS);
+        r->blk_dyneq_mask |= (uint16_t)(d->more_dyneq_mask << DISK_SLOTS);
+        memcpy(&r->blk_eq[DISK_SLOTS], d->more_eq, sizeof d->more_eq);
+        memcpy(&r->blk_dyneq[DISK_SLOTS], d->more_dyneq, sizeof d->more_dyneq);
+    } else {
+        memcpy(r->base.chain_order, d->order, sizeof d->order);
+        for (int b = DISK_BLOCKS; b < FX_NUM_BLOCKS; b++) {
+            r->base.chain_order[b] = (uint8_t)b;
+            r->base.block_lane[b] = LANE_POST;
+            r->base.fx[b] = fx_extra_unused(b);
+        }
+    }
+    return 1;
+}
+#define PS_FROM_DISK(r) ps_from_disk(r)
+#define PS_TO_DISK(r)   ps_to_disk(r)
+#else
+#define PS_FROM_DISK(r) ps_rec_valid(r)
+#define PS_TO_DISK(r)   ((void)0)
+#endif
+
 COLD_TEXT static void ps_hdr_reset(void) {
     memset(&g_ps.hdr, 0, sizeof(g_ps.hdr));
     g_ps.hdr.magic         = PRESET_V2_HDR_MAGIC;
@@ -285,13 +406,13 @@ COLD_TEXT int preset_store_read_committed_slot(int slot, preset_v2_t *out) {
                     const uint8_t *j_data = g_ps.j_buf + offsetof(preset_v2_journal_t, data);
                     memcpy(out, j_data + (slot_off - j->target_off), sizeof(*out));
                     g_ps.from_flash = saved_ff;
-                    return ps_rec_valid(out);
+                    return PS_FROM_DISK(out);
                 }
             }
         }
         int ok = g_ops.read(ps_slot_flash_off(slot), (uint8_t *)out, sizeof(*out));
         g_ps.from_flash = saved_ff;
-        if (ok && ps_rec_valid(out)) return 1;
+        if (ok && PS_FROM_DISK(out)) return 1;
         /* Fall back to migrated v1 baseline only if this slot has not been committed to v2 yet. */
         if (g_ps.v1_migrated && slot < (int)PRESET_V1_NUM_SLOTS &&
             ((g_ps.v1_baseline_mask >> slot) & 1u) != 0u) {
@@ -700,10 +821,10 @@ COLD_TEXT int preset_store_load_or_migrate(int from_flash, int legacy_ok) {
             int half = s % (int)PRESET_V2_SLOTS_PER_SEC;
             if (j_recover && pair == j_pair) {
                 memcpy(&g_ps.slots[s], j_data + (uint32_t)half * PRESET_V2_SLOT_BYTES, sizeof(preset_v2_t));
-                if (ps_rec_valid(&g_ps.slots[s])) continue;
+                if (PS_FROM_DISK(&g_ps.slots[s])) continue;
             }
             if (!g_ops.read(ps_slot_flash_off(s), (uint8_t *)&g_ps.slots[s], sizeof(preset_v2_t)) ||
-                !ps_rec_valid(&g_ps.slots[s])) {
+                !PS_FROM_DISK(&g_ps.slots[s])) {
                 memset(&g_ps.slots[s], 0, sizeof(preset_v2_t));
                 ps_bit_clr(g_ps.hdr.slot_valid_bits, s);
             }
@@ -749,7 +870,11 @@ COLD_TEXT int preset_store_load_or_migrate(int from_flash, int legacy_ok) {
     }
 
     int res = PRESET_LOAD_NONE;
+#ifndef OPENRIG_PI /* no pedal's flash from before v1.4.0 here */
     if (legacy_ok) res = ps_migrate_v1();
+#else
+    (void)legacy_ok; (void)ps_migrate_v1;
+#endif
     g_ps.from_flash = 0u;
     return res;
 }
@@ -770,6 +895,7 @@ COLD_TEXT static int ps_write_slot_pair(int pair, const uint32_t draft_bits[PS_M
                     /* Committed sibling should exist but could not be read: abort rather than zeroing it. */
                     return 0;
                 }
+                PS_TO_DISK(dst);
                 ps_bit_set(g_ps.hdr.slot_valid_bits, s);
             } else {
                 memset(dst, 0, sizeof(*dst));
@@ -783,6 +909,7 @@ COLD_TEXT static int ps_write_slot_pair(int pair, const uint32_t draft_bits[PS_M
             src->format_ver = PRESET_V2_REC_VER;
             src->crc32      = ps_rec_crc(src);
             memcpy(dst, src, sizeof(*dst));
+            PS_TO_DISK(dst);
             ps_bit_set(g_ps.hdr.slot_valid_bits, s);
         } else {
             memset(dst, 0, sizeof(*dst));

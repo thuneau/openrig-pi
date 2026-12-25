@@ -1,7 +1,4 @@
-# Linux unit tests for OpenRig for ToneX One.
-#
-# Copy to `.github/workflows/linux-tests.yml` in the public openrig-tonex-one repo
-# (root holds `core/` and `tonex-one/software/`).
+# Unit tests of the shared crates and the app.
 #
 # Runs on every PR and on pushes to main so Linux-only paths (TONE3000 PKCE SHA-256,
 # Secret Service compile, eframe/tonex-one-software unit tests, openrig-fx, openrig-midi)

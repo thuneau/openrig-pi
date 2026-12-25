@@ -29,7 +29,7 @@ static inline void spillover_update_prefs(const fx_block_t *fx, uint8_t trails_e
                                           uint8_t *dly_pref, uint8_t *rev_pref) {
     if (!trails_en) return;
     static const uint8_t slot_blocks[FX_ASSIGNABLE_SLOTS] = {
-        FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2
+        FX_SLOT_BLOCKS
     };
     uint8_t n_dly = 0u, n_rev = 0u;
     uint8_t dly_blk = 0u, rev_blk = 0u;
@@ -61,7 +61,7 @@ static inline void spillover_assign_time_fx(const fx_block_t *fx, const mtap_cfg
                                             uint8_t dly_pref, uint8_t rev_pref,
                                             uint8_t time_inst[FX_NUM_BLOCKS]) {
     static const uint8_t slot_blocks[FX_ASSIGNABLE_SLOTS] = {
-        FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2
+        FX_SLOT_BLOCKS
     };
     uint8_t cnt_dly = 0u, cnt_rev = 0u;
     for (int s = 0; s < FX_ASSIGNABLE_SLOTS; s++) {

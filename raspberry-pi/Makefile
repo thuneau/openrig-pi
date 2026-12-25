@@ -18,6 +18,10 @@ LIBS	+= $(ENGINE_OUT)/librigengine.a $(CIRCLEHOME)/addon/fatfs/libfatfs.a $(CIRC
 	   $(CIRCLEHOME)/lib/fs/libfs.a \
 	   $(CIRCLEHOME)/lib/libcircle.a
 
+ifneq ($(RIG_PUBLIC),)
+DEFINE	+= -DRIG_PUBLIC
+endif
+
 include $(CIRCLEHOME)/Rules.mk
 include engine/engine.mk
 

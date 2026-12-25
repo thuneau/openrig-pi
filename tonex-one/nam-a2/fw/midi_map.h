@@ -213,7 +213,7 @@ static inline int midi_map_next_match(const midi_map_entry_t *map, uint8_t count
 enum { MM_PRESS_ANY = 0, MM_PRESS_TAP = 1, MM_PRESS_HOLD = 2 };
 /* MM_ACT_SET_BLOCK_TYPE: the block, above the BY_VALUE and press bits. */
 #define MM_ARG1_BLOCK_SHIFT 3u
-#define MM_ARG1_BLOCK(a1)   ((uint8_t)(((a1) >> MM_ARG1_BLOCK_SHIFT) & 0x0Fu))
+#define MM_ARG1_BLOCK(a1)   ((uint8_t)(((a1) >> MM_ARG1_BLOCK_SHIFT) & 0x0Fu)) /* the Pi's blocks 16 up don't fit: the app runs those */
 #define MIDI_HOLD_TICKS 60u /* 10 ms UI ticks: 0.6 s */
 #define MIDI_PRESS_MAX  4u  /* buttons timed at once */
 

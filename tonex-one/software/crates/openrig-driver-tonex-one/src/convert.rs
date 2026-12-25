@@ -543,7 +543,7 @@ pub fn fx_state_to_chain(
     asset_paths: &HashMap<usize, String>,
     asset_notes: &HashMap<usize, String>,
     unsaved_types: &HashMap<usize, Vec<String>>,
-    stomp_lock_mask: u16,
+    stomp_lock_mask: u32,
 ) -> ChainState {
     let mut blocks = Vec::with_capacity(FX_NUM_BLOCKS);
     for &raw_idx in &live.order {
@@ -709,7 +709,7 @@ pub fn fx_state_to_chain(
             unsaved_types: unsaved_types.get(&blk).cloned().unwrap_or_default(),
             fx_block,
             saved_fx_block,
-            locked: Some((stomp_lock_mask & (1u16 << blk)) != 0),
+            locked: Some((stomp_lock_mask & (1u32 << blk)) != 0),
             allowed_families,
             param_limits,
         });

@@ -10,7 +10,11 @@
 #include "sdram.h"
 
 #define DQS_MAGIC     0x31535144u /* "DQS1" */
+#ifdef OPENRIG_PI
+#define DQS_SLOTS     8u /* its own store, only without the preset store: never here */
+#else
 #define DQS_SLOTS     16u
+#endif
 #define DQS_REC_BYTES (1u + DYNEQ_WIRE_LEN)
 #define DQS_IMG_BYTES (DQS_FLASH_SECTORS * 4096u)
 

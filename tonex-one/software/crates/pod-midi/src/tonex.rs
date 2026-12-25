@@ -228,6 +228,18 @@ impl PedalPorts {
         (None, events)
     }
 
+    /// How many blocks a Raspberry Pi's chain has (`None`: no answer in time).
+    pub fn pi_blocks(&mut self, wait: Duration) -> Option<u8> {
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 0, 0xF7]).ok()?;
+        let deadline = Instant::now() + wait;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            if let TonexEvent::PiBlocks(n) = self.events.recv_timeout(left).ok()? {
+                return Some(n);
+            }
+        }
+        None
+    }
+
     /// Opens the editor session on these ports (HELLO first: see [`TonexMidi::connect`]).
     pub fn open(mut self) -> TonexMidi {
         let (input, redeclare_tx) = self
@@ -273,7 +285,85 @@ pub const FX_FILTER: usize = 10;
 pub const FX_MOD2: usize = 11;
 pub const FX_CAB1: usize = 12;
 pub const FX_CAB2: usize = 13;
-pub const FX_NUM_BLOCKS: usize = 14;
+/// The first of the six blocks that only a Raspberry Pi has. Any effect type, like the ten general ones.
+pub const FX_X1: usize = 14;
+pub const FX_X6: usize = 19;
+/// Blocks a ToneX has. A preset that uses no more is saved exactly as OpenRig for ToneX saves it.
+pub const TONEX_BLOCKS: usize = 14;
+pub const FX_NUM_BLOCKS: usize = 20;
+
+/// The type an extra block has when its model byte names none (`fx_default_cat` in fx.h).
+const fn extra_block_type(blk: usize) -> Option<usize> {
+    match blk {
+        14 => Some(FX_COMP),
+        15 => Some(FX_DRIVE),
+        16 => Some(FX_EQ),
+        17 => Some(FX_FILTER),
+        18 => Some(FX_MOD2),
+        19 => Some(FX_GATE),
+        _ => None,
+    }
+}
+
+/// One of the blocks only a Raspberry Pi has.
+pub const fn is_extra_block(blk: usize) -> bool {
+    blk >= TONEX_BLOCKS && blk < FX_NUM_BLOCKS
+}
+
+/// An extra block nobody uses: off, and as it was at first. Not shown, and not saved.
+pub fn extra_block_unused(blk: usize, b: &TonexFxBlock) -> bool {
+    is_extra_block(blk) && !b.enabled && *b == default_fx_blocks()[blk]
+}
+
+/// Puts the unused extra blocks last in the chain, in order.
+pub fn unused_blocks_last(order: &mut [u8; FX_NUM_BLOCKS], fx: &[TonexFxBlock; FX_NUM_BLOCKS]) {
+    let unused = |b: u8| extra_block_unused(b as usize, &fx[(b as usize).min(FX_NUM_BLOCKS - 1)]);
+    order.sort_by_key(|&b| if unused(b) { 1 + b } else { 0 });
+}
+
+/// Per-block lists in files: 14 long while the extra blocks have nothing in them, so that OpenRig
+/// for ToneX reads them. Reading takes either length.
+pub mod per_block {
+    use super::{FX_NUM_BLOCKS, TONEX_BLOCKS};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub trait Blank: Copy {
+        const BLANK: Self;
+        fn is_blank(&self) -> bool;
+    }
+    /// A level: 0 and 64 are both 0 dB.
+    impl Blank for u8 {
+        const BLANK: u8 = super::FX_OUT_VOL_UNITY;
+        fn is_blank(&self) -> bool {
+            *self == 0 || *self == 64
+        }
+    }
+    impl Blank for [u8; 4] {
+        const BLANK: [u8; 4] = [0; 4];
+        fn is_blank(&self) -> bool {
+            *self == [0; 4]
+        }
+    }
+    impl<T: Copy> Blank for Option<T> {
+        const BLANK: Option<T> = None;
+        fn is_blank(&self) -> bool {
+            self.is_none()
+        }
+    }
+
+    pub fn serialize<S: Serializer, T: Blank + Serialize>(v: &[T; FX_NUM_BLOCKS], s: S) -> Result<S::Ok, S::Error> {
+        let extra = v[TONEX_BLOCKS..].iter().any(|x| !x.is_blank());
+        v[..if extra { FX_NUM_BLOCKS } else { TONEX_BLOCKS }].serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Blank + Deserialize<'de>>(d: D) -> Result<[T; FX_NUM_BLOCKS], D::Error> {
+        let v = Vec::<T>::deserialize(d)?;
+        if v.len() < TONEX_BLOCKS {
+            return Err(serde::de::Error::invalid_length(v.len(), &"one entry per block"));
+        }
+        Ok(std::array::from_fn(|b| v.get(b).copied().unwrap_or(T::BLANK)))
+    }
+}
 
 /// Assignable FX category codes encoded in bits 3..6 of `TonexFxBlock.model` (FW v1.2.6+).
 /// `0` means "use this slot's classic default category" (100% backwards-compatible with existing presets).
@@ -315,12 +405,12 @@ pub const FXEXT_LOFI_REVERB: u8 = 4;
 pub const FXEXT_RESONATOR: u8 = 5;
 pub const FXEXT_FB_LOOPER: u8 = 6;
 pub const FX_MODEL_DYNEQ: u8 = (FXCAT_EXT << 3) | FXEXT_DYNEQ;
-/// UI-only category ids. Not chain slots. Firmware v1.3.19+/v1.3.26+/v1.3.61+ runs them in any assignable slot.
-pub const FX_ACOUSTIC: usize = 14;
-pub const FX_FREEZE: usize = 15;
-pub const FX_DRIVE2: usize = 16;
-pub const FX_FEEDBACK: usize = 17;
-pub const FX_DYNEQ: usize = 18;
+/// UI-only category ids. Not chain slots (OpenRig for ToneX, and files, call them 14..18). Firmware v1.3.19+/v1.3.26+/v1.3.61+ runs them in any assignable slot.
+pub const FX_ACOUSTIC: usize = 24;
+pub const FX_FREEZE: usize = 25;
+pub const FX_DRIVE2: usize = 26;
+pub const FX_FEEDBACK: usize = 27;
+pub const FX_DYNEQ: usize = 28;
 /// First firmware that runs the Boost / Fuzz category (`FXCAT_DRIVE2`).
 pub const DRIVE2_FW: (u8, u8, u8) = (1, 3, 46);
 /// First firmware that runs Dynamic EQ (`FXCAT_EXT / FXEXT_DYNEQ`, #33).
@@ -361,11 +451,14 @@ pub const ASSIGNABLE_FX_CATEGORIES: [usize; 10] = [
     FX_REVERB,
 ];
 
-/// True if `blk` is one of the 10 assignable general FX slots (all blocks except NAM 1/2 and CAB 1/2).
+/// True if `blk` is one of the 16 assignable general FX slots (all blocks except NAM 1/2 and CAB 1/2).
 #[inline]
 pub const fn fx_is_assignable(blk: usize) -> bool {
     !matches!(blk, FX_NAM1 | FX_NAM2 | FX_CAB1 | FX_CAB2) && blk < FX_NUM_BLOCKS
 }
+
+/// Assignable general slots.
+pub const FX_SLOTS: usize = 16;
 
 /// The firmware's dense index of an assignable slot (`fx_slot_index` in fx.h): the order of its
 /// per-slot state and of per-slot telemetry such as the compressor meters. `None` for Amp / Cab.
@@ -381,6 +474,7 @@ pub const fn fx_slot_index(blk: usize) -> Option<usize> {
         FX_PITCH => Some(7),
         FX_FILTER => Some(8),
         FX_MOD2 => Some(9),
+        FX_X1..=FX_X6 => Some(10 + blk - FX_X1),
         _ => None,
     }
 }
@@ -546,7 +640,10 @@ pub const fn fx_effective_block(blk: usize, raw_model: u8) -> usize {
     let ov = (raw_model >> 3) & 0x0F;
     match fx_cat_to_block(ov) {
         Some(c) => c,
-        None => blk,
+        None => match extra_block_type(blk) {
+            Some(c) => c,
+            None => blk,
+        },
     }
 }
 
@@ -703,6 +800,12 @@ pub const DEFAULT_CHAIN_ORDER: [u8; FX_NUM_BLOCKS] = [
     FX_MOD2 as u8,
     FX_DELAY as u8,
     FX_REVERB as u8,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
 ];
 
 pub fn default_block_lanes() -> [u8; FX_NUM_BLOCKS] {
@@ -721,6 +824,7 @@ pub fn default_block_lanes() -> [u8; FX_NUM_BLOCKS] {
     lanes[FX_MOD2] = LANE_POST;
     lanes[FX_DELAY] = LANE_POST;
     lanes[FX_REVERB] = LANE_POST;
+    lanes[FX_X1..=FX_X6].fill(LANE_POST);
     lanes
 }
 
@@ -891,7 +995,7 @@ pub fn type_mem_put_msgs(slot: Option<u8>, records: &[TypeMemRecord]) -> Vec<Vec
 /// SET_BLOCK_TYPE (0x18): `by_category` picks the type of that category the block played last in
 /// the preset (the effect type menu), else exactly `model`.
 pub fn set_block_type_msg(block: u8, model: u8, by_category: bool) -> Vec<u8> {
-    vec![0xF0, 0x7D, 0x4E, 0x32, 0x18, block & 0x0F, model & 0x7F, u8::from(by_category), 0xF7]
+    vec![0xF0, 0x7D, 0x4E, 0x32, 0x18, block & 0x1F, model & 0x7F, u8::from(by_category), 0xF7]
 }
 
 /// TYPE_MEM_GET (0x19): the memory of `slot`, or of the live preset.
@@ -1225,7 +1329,7 @@ pub const KNOB_EXT_CAB2_ROOM: u8 = 22;
 
 #[inline]
 pub const fn knob_target_valid(block: u8, pidx: u8) -> bool {
-    ((block as usize) < FX_NUM_BLOCKS && pidx < 4)
+    ((block as usize) < TONEX_BLOCKS && pidx < 4) // the extra ones share KNOB_BLK_EXT's number
         || (block == KNOB_BLK_EXT && pidx < KNOB_EXT_COUNT)
 }
 
@@ -1424,6 +1528,13 @@ pub fn default_fx_blocks() -> [TonexFxBlock; FX_NUM_BLOCKS] {
         TonexFxBlock { enabled: false, model: 0, p: [34, 72, 64, 56] },  // Mod 2 (4-Stage Phaser)
         TonexFxBlock { enabled: false, model: 1, p: [36, 98, 64, 0] },   // Cab IR 1 (4x12 V30)
         TonexFxBlock { enabled: false, model: 2, p: [36, 98, 64, 0] },   // Cab IR 2 (2x12 Greenback)
+        // The Pi's further blocks while unused (`fx_extra_unused` in fx.h): Comp, Drive, EQ, Filter, Mod 2, Gate
+        TonexFxBlock { enabled: false, model: 0, p: [56, 48, 20, 56] },
+        TonexFxBlock { enabled: false, model: 0, p: [42, 68, 72, 0] },
+        TonexFxBlock { enabled: false, model: 0, p: [64, 64, 64, 64] },
+        TonexFxBlock { enabled: false, model: 0, p: [68, 78, 64, 108] },
+        TonexFxBlock { enabled: false, model: 0, p: [34, 72, 64, 56] },
+        TonexFxBlock { enabled: false, model: 0, p: [38, 32, 24, 0] },
     ]
 }
 
@@ -1887,8 +1998,12 @@ impl TonexDynEqCfg {
 pub struct TonexDynEqSet {
     #[serde(flatten)]
     pub preset: TonexDynEqCfg,
-    #[serde(default, skip_serializing_if = "TonexDynEqSet::no_blocks")]
+    #[serde(default = "no_dyneq_blocks", skip_serializing_if = "TonexDynEqSet::no_blocks", with = "per_block")]
     pub blocks: [Option<TonexDynEqCfg>; FX_NUM_BLOCKS],
+}
+
+fn no_dyneq_blocks() -> [Option<TonexDynEqCfg>; FX_NUM_BLOCKS] {
+    [None; FX_NUM_BLOCKS]
 }
 
 impl From<TonexDynEqCfg> for TonexDynEqSet {
@@ -2887,9 +3002,9 @@ pub struct TonexV16PresetExtras {
     pub flags: u16,
     #[serde(default)]
     pub looper_pos: u8,
-    #[serde(default = "default_fx_out_vol")]
+    #[serde(default = "default_fx_out_vol", with = "per_block")]
     pub fx_out_vol: [u8; FX_NUM_BLOCKS],
-    #[serde(default = "default_fx_ext_p")]
+    #[serde(default = "default_fx_ext_p", with = "per_block")]
     pub fx_ext_p: [[u8; 4]; FX_NUM_BLOCKS],
     #[serde(default)]
     pub env_trig: TonexEnvTrigCfg,
@@ -2975,6 +3090,8 @@ pub enum TonexEvent {
     /// A piece of what it recorded.
     PiRiffPiece { at: usize, samples: Vec<f32> },
     Telemetry(TonexTelemetry),
+    /// A Raspberry Pi's chain length.
+    PiBlocks(u8),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
     /// audio chip answered, so it runs on the pedal it was built for. `false` = the wrong pedal for
     /// this build: it stays silent and never writes flash.
@@ -2989,7 +3106,7 @@ pub enum TonexEvent {
     Meters {
         in_db7: u8,
         out_db7: u8,
-        comp: [[u8; 3]; 10],
+        comp: [[u8; 3]; FX_SLOTS],
         looper: [u8; 3],
         block_peaks: Option<[u8; FX_NUM_BLOCKS]>,
         /// Global Output Limiter gain reduction in 0.5 dB steps (0 = 0 dB, 127 = 63.5 dB; FW v1.3.60+).
@@ -4091,7 +4208,7 @@ impl TonexMidi {
             route_mode & 0x7F, // tonex_out::slot_wire: v1.3.51 output byte, or 0 / 1 for older firmware
         ]);
         for &b in order {
-            msg.push(b & 0x0F);
+            msg.push(b & 0x1F);
         }
         for fb in blocks {
             msg.push(if fb.enabled { 1 } else { 0 });
@@ -4492,7 +4609,7 @@ impl TonexMidi {
         self.send_slot_or_live_opt(
             slot,
             0x5B,
-            &[blk & 0x0F, lo_cc & 0x7F, hi_cc & 0x7F, slopes & 0x0F],
+            &[blk & 0x1F, lo_cc & 0x7F, hi_cc & 0x7F, slopes & 0x0F],
         )
     }
 
@@ -4727,7 +4844,7 @@ impl TonexMidi {
 
     /// Sets the persistent Stomp Lock bitmask (bit `blk` = preserve that block's ON/OFF state across
     /// preset switches; persisted on pedal, Firmware v1.3.27+).
-    pub fn set_stomp_lock_mask(&mut self, mask: u16) -> Result<()> {
+    pub fn set_stomp_lock_mask(&mut self, mask: u32) -> Result<()> {
         self.output
             .send(&[
                 0xF0,
@@ -4737,6 +4854,7 @@ impl TonexMidi {
                 0x3D,
                 (mask & 0x7F) as u8,
                 ((mask >> 7) & 0x7F) as u8,
+                ((mask >> 14) & 0x7F) as u8,
                 0xF7,
             ])
             .map_err(|e| anyhow!("{e}"))
@@ -4788,19 +4906,19 @@ impl TonexMidi {
 
     pub fn set_fx_param(&mut self, block: u8, pidx: u8, val: u8) -> Result<()> {
         self.output
-            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x30, block & 0x0F, pidx & 0x03, val & 0x7F, 0xF7])
+            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x30, block & 0x1F, pidx & 0x03, val & 0x7F, 0xF7])
             .map_err(|e| anyhow!("{e}"))
     }
 
     pub fn set_fx_enable(&mut self, block: u8, enabled: bool) -> Result<()> {
         self.output
-            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x31, block & 0x0F, if enabled { 1 } else { 0 }, 0xF7])
+            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x31, block & 0x1F, if enabled { 1 } else { 0 }, 0xF7])
             .map_err(|e| anyhow!("{e}"))
     }
 
     pub fn set_fx_model(&mut self, block: u8, model: u8) -> Result<()> {
         self.output
-            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x37, block & 0x0F, model & 0x7F, 0xF7])
+            .send(&[0xF0, 0x7D, 0x4E, 0x32, 0x37, block & 0x1F, model & 0x7F, 0xF7])
             .map_err(|e| anyhow!("{e}"))
     }
 
@@ -4924,7 +5042,7 @@ impl TonexMidi {
         msg[3] = 0x32;
         msg[4] = 0x32;
         for (i, &b) in order.iter().enumerate() {
-            msg[5 + i] = b & 0x0F;
+            msg[5 + i] = b & 0x1F;
         }
         msg[5 + FX_NUM_BLOCKS] = 0xF7;
         self.output.send(&msg).map_err(|e| anyhow!("{e}"))
@@ -5839,7 +5957,7 @@ fn parse_fx_state(bytes: &[u8]) -> Option<TonexFxState> {
 
 /// USB_AUDIO (0x51): no payload asks; 0 / 1 saves UAC2 / UAC1; 2 clears the stream counters.
 fn spectrum_msg(block: Option<u8>) -> Vec<u8> {
-    vec![0xF0, 0x7D, 0x4E, 0x32, 0x53, block.map_or(0x7F, |b| b & 0x0F), 0xF7]
+    vec![0xF0, 0x7D, 0x4E, 0x32, 0x53, block.map_or(0x7F, |b| b & 0x1F), 0xF7]
 }
 
 /// HW (0x0E): `<0>` report, `<1> <o0..o3> <save>` LED colour order, `<2>` get it.
@@ -5941,6 +6059,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
     if bytes.len() >= 7 && bytes[0] == 0xF0 && bytes[1] == 0x7D && bytes[2] == 0x4E && bytes[3] == 0x32 {
         let cmd = bytes[4];
         match cmd {
+            0x5D if bytes.len() == 11 && bytes[5] == 0 => return Some(TonexEvent::PiBlocks(bytes[7])),
             0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
             0x5D if bytes.len() == 10 && bytes[5] == 4 => {
                 return crate::Message::parse(&[bytes[6] | 0x80, bytes[7], bytes[8]]).map(TonexEvent::PiControllerSent);
@@ -6044,32 +6163,34 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                 }));
             }
             0x42 if bytes.len() >= 8 => {
-                let mut comp = [[64u8, 0, 0]; 10];
-                if bytes.len() >= 38 {
+                let mut comp = [[64u8, 0, 0]; FX_SLOTS];
+                const LOOPS: usize = 7 + 3 * FX_SLOTS;
+                const PEAKS: usize = LOOPS + 3;
+                if bytes.len() > LOOPS {
                     for (i, m) in comp.iter_mut().enumerate() {
-                        *m = [bytes[7 + i] & 0x7F, bytes[17 + i] & 0x7F, bytes[27 + i] & 0x7F];
+                        *m = [bytes[7 + i] & 0x7F, bytes[7 + FX_SLOTS + i] & 0x7F, bytes[7 + 2 * FX_SLOTS + i] & 0x7F];
                     }
                 }
-                let looper = if bytes.len() >= 41 {
-                    [bytes[37] & 0x7F, bytes[38] & 0x7F, bytes[39] & 0x7F]
+                let looper = if bytes.len() > PEAKS {
+                    [bytes[LOOPS] & 0x7F, bytes[LOOPS + 1] & 0x7F, bytes[LOOPS + 2] & 0x7F]
                 } else {
                     [0u8; 3]
                 };
-                let block_peaks = if bytes.len() >= 40 + FX_NUM_BLOCKS + 1 {
+                let block_peaks = if bytes.len() > PEAKS + FX_NUM_BLOCKS {
                     let mut bp = [0u8; FX_NUM_BLOCKS];
                     for (i, dst) in bp.iter_mut().enumerate() {
-                        *dst = bytes[40 + i] & 0x7F;
+                        *dst = bytes[PEAKS + i] & 0x7F;
                     }
                     Some(bp)
                 } else {
                     None
                 };
-                let out_lim_gr_half_db = if bytes.len() >= 40 + FX_NUM_BLOCKS + 2 {
-                    bytes[40 + FX_NUM_BLOCKS] & 0x7F
+                let out_lim_gr_half_db = if bytes.len() >= PEAKS + FX_NUM_BLOCKS + 2 {
+                    bytes[PEAKS + FX_NUM_BLOCKS] & 0x7F
                 } else {
                     0
                 };
-                let dq_base = 40 + FX_NUM_BLOCKS + 1;
+                let dq_base = PEAKS + FX_NUM_BLOCKS + 1;
                 let dyneq_gain_half_db = if bytes.len() >= dq_base + DYNEQ_BANDS + 1 {
                     let mut dq = [64u8; DYNEQ_BANDS];
                     for (i, dst) in dq.iter_mut().enumerate() {
@@ -6080,7 +6201,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                     None
                 };
                 let dqb_base = dq_base + DYNEQ_BANDS;
-                let dyneq_block_half_db = (bytes.len() >= dqb_base + 10 * DYNEQ_BANDS + 1).then(|| {
+                let dyneq_block_half_db = (bytes.len() > dqb_base + FX_SLOTS * DYNEQ_BANDS).then(|| {
                     let mut per = [[64u8; DYNEQ_BANDS]; FX_NUM_BLOCKS];
                     for (b, dst) in per.iter_mut().enumerate() {
                         if let Some(si) = fx_slot_index(b) {
@@ -6091,7 +6212,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                     }
                     per
                 });
-                let env_trig_cc = if bytes.len() >= 101 && bytes.last() == Some(&0xF7) {
+                let env_trig_cc = if bytes.len() > dqb_base + FX_SLOTS * DYNEQ_BANDS + 1 && bytes.last() == Some(&0xF7) {
                     bytes[bytes.len() - 2] & 0x7F
                 } else {
                     0
@@ -6110,7 +6231,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
             }
             0x1C if bytes.len() >= 9 => {
                 return Some(TonexEvent::TypeSwitched {
-                    block: bytes[5] & 0x0F,
+                    block: bytes[5] & 0x1F,
                     model: bytes[6] & 0x7F,
                     status: TypeSwitchStatus::from_byte(bytes[7]),
                 });
@@ -6803,8 +6924,8 @@ pub fn pedal_map_entry(target: &crate::map::Target) -> Option<(u8, u8, u8)> {
         Target::TonexBypass => Some((2, 0, 0)),
         Target::TonexTuner => Some((3, 0, 0)),
         Target::TonexTrails => Some((4, 0, 0)),
-        Target::TonexToggleBlock { block } => Some((5, (*block as u8) & 0x0F, 0)),
-        Target::TonexFxParam { block, pidx } => Some((6, (*block as u8) & 0x0F, (*pidx as u8) & 3)),
+        Target::TonexToggleBlock { block } => Some((5, (*block as u8) & 0x1F, 0)),
+        Target::TonexFxParam { block, pidx } => Some((6, (*block as u8) & 0x1F, (*pidx as u8) & 3)),
         Target::TonexParam { cc } => Some((7, cc & 0x7F, 0)),
         Target::TonexStompMode { mode } => Some((8, (*mode).min(4), 0)),
         Target::TonexNextPreset => Some((9, 0, 0)),
@@ -6825,7 +6946,7 @@ pub fn pedal_map_entry(target: &crate::map::Target) -> Option<(u8, u8, u8)> {
         Target::TonexLoopHalf { index } => Some((23, (*index).min(ALL_LOOPS), 0)),
         Target::TonexTapTempo => Some((crate::tonex_tempo::PEDAL_ACT_TAP_TEMPO, 0, 0)),
         Target::TonexBeatOne => Some((crate::tonex_tempo::PEDAL_ACT_BEAT_ONE, 0, 0)),
-        Target::TonexSetBlockType { block, model } if *block < FX_NUM_BLOCKS => {
+        Target::TonexSetBlockType { block, model } if *block < 16 => { // four bits for the block; the app does the others
             Some((PEDAL_ACT_SET_BLOCK_TYPE, model & 0x7F, ((*block as u8) & 0x0F) << PEDAL_MAP_BLOCK_SHIFT))
         }
         _ => None,
@@ -6864,8 +6985,8 @@ pub fn pedal_entry_mapping(e: &PedalMapEntry) -> Option<crate::map::Mapping> {
         2 => Target::TonexBypass,
         3 => Target::TonexTuner,
         4 => Target::TonexTrails,
-        5 => Target::TonexToggleBlock { block: (e.arg0 & 0x0F) as usize },
-        6 => Target::TonexFxParam { block: (e.arg0 & 0x0F) as usize, pidx: (e.arg1 & 3) as usize },
+        5 => Target::TonexToggleBlock { block: (e.arg0 & 0x1F) as usize },
+        6 => Target::TonexFxParam { block: (e.arg0 & 0x1F) as usize, pidx: (e.arg1 & 3) as usize },
         7 => Target::TonexParam { cc: e.arg0 & 0x7F },
         8 => Target::TonexStompMode { mode: e.arg0.min(4) },
         9 => Target::TonexNextPreset,
@@ -7651,8 +7772,7 @@ mod tests {
         // The same table as fw/tests/test_pedalboard_leds.c (WANT_LIT / WANT_COL): keep them equal.
         const LIT: [u8; 14] = [1, 2, 4, 7, 1, 2, 4, 7, 1, 2, 4, 7, 1, 2];
         const COL: [u8; 14] = [0, 0, 0, 0, 3, 3, 3, 3, 5, 5, 5, 5, 1, 1];
-        assert_eq!(FX_NUM_BLOCKS, 14);
-        for pos in 0..FX_NUM_BLOCKS {
+        for pos in 0..TONEX_BLOCKS {
             assert_eq!(pb_position_leds(pos), (LIT[pos], COL[pos]), "position {}", pos + 1);
         }
     }
@@ -7961,9 +8081,9 @@ mod tests {
 
         // Meters: ... <dyneq x 4> then v1.3.73 <dyneq x 4 x 10, fx_slot_index order>.
         let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x42, 100, 100];
-        m.extend(vec![64u8; 30 + 3 + FX_NUM_BLOCKS + 1 + DYNEQ_BANDS]);
+        m.extend(vec![64u8; 3 * FX_SLOTS + 3 + FX_NUM_BLOCKS + 1 + DYNEQ_BANDS]);
         let old_len = m.len();
-        let mut per = vec![64u8; 10 * DYNEQ_BANDS];
+        let mut per = vec![64u8; FX_SLOTS * DYNEQ_BANDS];
         per[fx_slot_index(FX_DELAY).unwrap() * DYNEQ_BANDS + 1] = 50;
         m.extend(per);
         m.push(0xF7);
@@ -9147,9 +9267,9 @@ mod tests {
     fn meters_sysex_parses_legacy_and_looper_peaks() {
         // Legacy 38-byte 0x42 packet (pre-v1.3.36): looper peaks default to [0, 0, 0].
         let mut legacy = vec![0xF0, 0x7D, 0x4E, 0x32, 0x42, 90, 82];
-        legacy.extend_from_slice(&[64; 10]);
-        legacy.extend_from_slice(&[50; 10]);
-        legacy.extend_from_slice(&[48; 10]);
+        legacy.extend_from_slice(&[64; FX_SLOTS]);
+        legacy.extend_from_slice(&[50; FX_SLOTS]);
+        legacy.extend_from_slice(&[48; FX_SLOTS]);
         legacy.push(0xF7);
         assert_eq!(legacy.len(), 38);
         match parse_incoming(&legacy) {
@@ -9161,9 +9281,9 @@ mod tests {
         }
 
         // FW v1.3.36+ 41-byte 0x42 packet appends 3 per-loop peak dB7 values.
-        let mut ext = legacy[..37].to_vec();
+        let mut ext = legacy[..7 + 3 * FX_SLOTS].to_vec();
         ext.extend_from_slice(&[105, 74, 0, 0xF7]);
-        assert_eq!(ext.len(), 41);
+        assert_eq!(ext.len(), 11 + 3 * FX_SLOTS);
         match parse_incoming(&ext) {
             Some(TonexEvent::Meters { looper, .. }) => {
                 assert_eq!(looper, [105, 74, 0]);
@@ -9345,7 +9465,7 @@ mod session_tests {
         );
         // 0x42 Meters with FW v1.3.60 output limiter GR byte (0.5 dB steps)
         let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x42, 80, 90];
-        m.extend(std::iter::repeat_n(64u8, 30)); // 10 comp slots x 3
+        m.extend(std::iter::repeat_n(64u8, 3 * FX_SLOTS)); // comp slots x 3
         m.extend([10, 20, 30]); // 3 looper peaks
         m.extend([40u8; FX_NUM_BLOCKS]); // 14 block peaks
         m.push(7); // 3.5 dB GR
@@ -10377,7 +10497,7 @@ mod master_volume_tests {
         }
         bulk_v144_live.extend_from_slice(&et_cfg.to_wire());
         bulk_v144_live.push(0xF7);
-        assert_eq!(bulk_v144_live.len(), 92);
+        assert_eq!(bulk_v144_live.len(), 92 + 5 * (FX_NUM_BLOCKS - TONEX_BLOCKS));
         let Some(TonexEvent::V16BulkExtras { target, extras }) = parse_incoming(&bulk_v144_live) else {
             panic!("expected v1.4.4 live V16BulkExtras");
         };
@@ -10388,7 +10508,7 @@ mod master_volume_tests {
         bulk_v144_149[6] = 21;
         bulk_v144_149.push(1); // slot_hi7
         bulk_v144_149.push(0xF7);
-        assert_eq!(bulk_v144_149.len(), 93);
+        assert_eq!(bulk_v144_149.len(), 93 + 5 * (FX_NUM_BLOCKS - TONEX_BLOCKS));
         let Some(TonexEvent::V16BulkExtras { target, extras }) = parse_incoming(&bulk_v144_149) else {
             panic!("expected v1.4.4 slot-149 V16BulkExtras");
         };

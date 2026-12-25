@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the Pi 4 kernel on Linux. Needs an AArch64 GCC (Ubuntu: gcc-aarch64-linux-gnu and
 # g++-aarch64-linux-gnu) and the Circle fork beside this repository. Usage: ./build.sh [circle folder] [A2 capture.nam]
-# owner.h holds your public key: `node rig.cjs --prepare` writes it, on the computer with your key.
+# RIG_PUBLIC=1 ./build.sh leaves out owner.h, your own public key for rig.cjs (`node rig.cjs --prepare` writes
+# it). Without it the Pi obeys only apps that were paired with the code on its screen.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "${1:-$here/../../circle}" && pwd)
@@ -9,7 +10,6 @@ rev=1d425d1
 capture=${2:-}
 [ -z "$capture" ] || capture=$(realpath "$capture")
 work=${WORK:-$here/../../work-linux}
-[ -f "$here/owner.h" ] || { echo "owner.h is missing: run 'node rig.cjs --prepare' first" >&2; exit 1; }
 if [ ! -f "$work/circle/Rules.mk" ]; then
     mkdir -p "$work/circle"
     git -C "$src" archive "$rev" | tar -x -C "$work/circle"
@@ -53,7 +53,8 @@ for d in lib lib/sched lib/sound lib/usb lib/input lib/fs lib/net addon/SDCard a
 done
 mk -C "$work/circle/addon/wlan/hostap/wpa_supplicant" -f Makefile.circle >/dev/null
 cd "$here"
-mk CIRCLEHOME="$work/circle" RIG_WIFI=1 CAPTURE="$capture"
+rm -f kernel.o
+mk CIRCLEHOME="$work/circle" RIG_WIFI=1 RIG_PUBLIC="${RIG_PUBLIC:-}" CAPTURE="$capture"
 size=$(wc -c < kernel8-rpi4.img)
 end=$("${prefix}nm" kernel8-rpi4.elf | awk '$3=="_end"{print $1}')
 # Circle reserves KERNEL_MAX_SIZE (4 MB) for the kernel from 0x80000. The network upload takes at most 2 MB.

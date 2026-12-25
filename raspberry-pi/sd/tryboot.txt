@@ -1,0 +1,10 @@
+# One start of the version being tried (the app: Pi, Update)
+arm_64bit=1
+kernel_address=0x80000
+initial_turbo=0
+
+[pi4]
+armstub=armstub8-rpi4.bin
+kernel=rigtest.img
+cmdline=trial.txt
+max_framebuffers=2

@@ -25,7 +25,13 @@ enum {
     FX_MOD2   = 11, /* Default: Mod 2 (0=4-Stage Phaser, 1=8-Stage Phaser, 2=Uni-Vibe, 3=Optical Trem, 4=Harmonic Trem, 5=Rotary) */
     FX_CAB1   = 12, /* Cab IR #1 (fixed Cab/IR slot) */
     FX_CAB2   = 13, /* Cab IR #2 (fixed Cab/IR slot) */
+#ifdef OPENRIG_PI
+    /* Six more effect blocks, any type. Not in a preset that a ToneX plays (raspberry-pi/README.md). */
+    FX_X1 = 14, FX_X2 = 15, FX_X3 = 16, FX_X4 = 17, FX_X5 = 18, FX_X6 = 19,
+    FX_NUM_BLOCKS = 20
+#else
     FX_NUM_BLOCKS = 14
+#endif
 };
 
 /* Assignable FX category codes encoded in bits 3..6 of `fx_block_t.model` (0 = use slot's default). */
@@ -73,7 +79,14 @@ enum {
 };
 #define FX_MODEL_DYNEQ ((uint8_t)((FXCAT_EXT << 3) | FXEXT_DYNEQ))
 
+#ifdef OPENRIG_PI
+#define FX_ASSIGNABLE_SLOTS 16 /* the EQ stores and masks have 4 bits and 16 bits for these: no more */
+#define FX_SLOT_BLOCKS FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2, \
+                       FX_X1, FX_X2, FX_X3, FX_X4, FX_X5, FX_X6
+#else
 #define FX_ASSIGNABLE_SLOTS 10
+#define FX_SLOT_BLOCKS FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2
+#endif
 /* Delay, Reverb and Pitch keep their own memory: a preset can hold this many of each (v1.3.3).
  * Instance 0 = the one in the lower slot (fx_slot_index order), 1 = the other. */
 #define FX_TIME_INSTANCES   2
@@ -225,11 +238,24 @@ static inline int fx_slot_index(uint8_t blk) {
     case FX_PITCH:  return 7;
     case FX_FILTER: return 8;
     case FX_MOD2:   return 9;
+#ifdef OPENRIG_PI
+    case FX_X1: case FX_X2: case FX_X3: case FX_X4: case FX_X5: case FX_X6: return 10 + (blk - FX_X1);
+#endif
     default:        return -1;
     }
 }
 
 /* Default out-of-the-box FXCAT_* for each assignable slot (0 for NAM/CAB). */
+#ifdef OPENRIG_PI
+/* One of the six further blocks as it is before anyone uses it: off, its default type's usual settings. */
+static inline fx_block_t fx_extra_unused(int blk) {
+    static const fx_block_t U[6] = {
+        { 0, 0, { 56, 48, 20, 56 } }, { 0, 0, { 42, 68, 72, 0 } }, { 0, 0, { 64, 64, 64, 64 } },
+        { 0, 0, { 68, 78, 64, 108 } }, { 0, 0, { 34, 72, 64, 56 } }, { 0, 0, { 38, 32, 24, 0 } }
+    };
+    return U[blk - FX_X1];
+}
+#endif
 static inline uint8_t fx_default_cat(uint8_t blk) {
     switch (blk) {
     case FX_GATE:   return FXCAT_GATE;
@@ -242,6 +268,14 @@ static inline uint8_t fx_default_cat(uint8_t blk) {
     case FX_PITCH:  return FXCAT_PITCH;
     case FX_FILTER: return FXCAT_FILTER;
     case FX_MOD2:   return FXCAT_MOD2;
+#ifdef OPENRIG_PI /* none that has its own memory: a delay, reverb or pitch counts even when it is off */
+    case FX_X1:     return FXCAT_COMP;
+    case FX_X2:     return FXCAT_DRIVE;
+    case FX_X3:     return FXCAT_EQ;
+    case FX_X4:     return FXCAT_FILTER;
+    case FX_X5:     return FXCAT_MOD2;
+    case FX_X6:     return FXCAT_GATE;
+#endif
     default:        return 0u;
     }
 }

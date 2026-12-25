@@ -474,3 +474,90 @@ fn a_lush_reverb_is_kept() {
     m.apply(TonexIntent::PullSlotFromPedal(slot));
     assert!(run(&mut m, 8.0, |m| m.v16_extras.fx_ext_p[FX_REVERB] == want), "{:?} {:?} {:?}", m.v16_extras.fx_ext_p[FX_REVERB], m.status, m.error);
 }
+
+/// Effects beyond the ToneX's ten: added, played, saved on both sides, and gone again when deleted.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_long_chain_is_kept() {
+    use pod_midi::tonex::{fx_effective_block, is_extra_block, FX_COMP, FX_DRIVE, FX_EQ, FX_FILTER, FX_MOD2, FX_NUM_BLOCKS, TONEX_BLOCKS};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    openrig_core::ui_prefs::set_flow_active_only(&m.ctx, "tonex", true);
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    let slot = m.active_slot;
+    let other = u8::from(slot == 0);
+    let types = [FX_COMP, FX_DRIVE, FX_EQ, FX_FILTER, FX_MOD2];
+    let mut n = 0;
+    while (0..FX_NUM_BLOCKS).filter(|&b| pod_midi::tonex::fx_is_assignable(b) && m.fx[b].enabled).count() < 16 {
+        let want = types[n % types.len()];
+        n += 1;
+        let before = m.fx.iter().filter(|f| f.enabled).count();
+        let TonexSelection::Block(after) = m.selected_node else { m.apply(TonexIntent::SelectNode(TonexSelection::Block(FX_NAM1))); continue };
+        m.apply(TonexIntent::AddFlowBlock { target_cat_block: want, after_block: Some(after) });
+        assert!(run(&mut m, 3.0, |m| m.fx.iter().filter(|f| f.enabled).count() == before + 1), "{n}: {:?} {:?} {:?}", m.status, m.error, m.limit_prompt);
+        let TonexSelection::Block(b) = m.selected_node else { panic!() };
+        assert_eq!(fx_effective_block(b, m.fx[b].model), want);
+        run(&mut m, 0.7, |_| false);
+        assert!(m.fx[b].p != [64; 4] || want == FX_EQ, "it has the type's own settings");
+        m.apply(TonexIntent::SetFxParam { block: b, pidx: 1, value: 40 + n as u8 });
+        run(&mut m, 0.3, |_| false);
+    }
+    run(&mut m, 1.5, |_| false);
+    let (fx, order) = (m.fx, m.chain_order);
+    assert!((TONEX_BLOCKS..FX_NUM_BLOCKS).all(|b| fx[b].enabled));
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)), "saved: {:?} {:?}", m.status, m.error);
+    m.apply(TonexIntent::SelectSlot(other));
+    run(&mut m, 1.5, |_| false);
+    assert!(!m.fx[TONEX_BLOCKS].enabled && m.removed_blocks[TONEX_BLOCKS]);
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 1.5, |_| false);
+    assert_eq!((m.fx, m.chain_order), (fx, order));
+    assert!(!m.is_slot_dirty(slot), "comes back as saved: {:?}", m.unsaved_changes());
+    drop(m);
+    std::thread::sleep(Duration::from_millis(1500));
+    // What the Pi itself kept, asked for by a new app.
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 8.0, |m| m.is_connected()));
+    run(&mut m, 3.0, |_| false);
+    m.apply(TonexIntent::PullSlotFromPedal(slot));
+    assert!(run(&mut m, 8.0, |m| (m.fx, m.chain_order) == (fx, order)), "{:?} {:?}", m.status, m.error);
+    run(&mut m, 2.0, |_| false); // the rest of the pull
+    // Deleting the further ones leaves a preset a ToneX can load.
+    for b in (0..FX_NUM_BLOCKS).filter(|&b| is_extra_block(b)) {
+        m.apply(TonexIntent::RemoveFlowBlock(b));
+        run(&mut m, 0.2, |_| false);
+    }
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)), "{:?} {:?}", m.status, m.unsaved_changes());
+    m.apply(TonexIntent::SelectSlot(other));
+    run(&mut m, 1.5, |_| false);
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 2.0, |_| false);
+    assert!((TONEX_BLOCKS..FX_NUM_BLOCKS).all(|b| m.removed_blocks[b] && m.chain_order[b] as usize == b), "{:?} {:?} {:?}", m.chain_order, &m.fx[TONEX_BLOCKS..], &m.removed_blocks[TONEX_BLOCKS..]);
+    assert!(!m.is_slot_dirty(slot), "{:?}", m.unsaved_changes());
+    let v = serde_json::to_value(&m.presets()[slot as usize]).unwrap();
+    assert_eq!((v["fx"].as_array().unwrap().len(), v["chain_order"].as_array().unwrap().len()), (TONEX_BLOCKS, TONEX_BLOCKS));
+}
+
+/// A Pi whose chain has another length (an older version) is left alone.
+#[test]
+#[ignore = "needs a running pi_host of v0.17"]
+fn an_older_pi_is_not_edited() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    run(&mut m, 5.0, |_| false);
+    assert!(!m.is_connected());
+    assert!(crate::pi_window::other_version());
+}

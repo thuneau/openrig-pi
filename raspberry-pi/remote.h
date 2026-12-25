@@ -5,7 +5,11 @@
 #include <SDCard/emmc.h>
 #include <fatfs/ff.h>
 #include "vendor/monocypher-ed25519.h"
-#include "owner.h"
+#if !defined RIG_PUBLIC && __has_include("owner.h")
+#include "owner.h" // your own public key, for rig.cjs
+#else
+static const unsigned char ownerKey[32]={0}; // nobody's: apps pair with the code on the screen
+#endif
 
 namespace Remote {
 constexpr unsigned limit=2*1024*1024;

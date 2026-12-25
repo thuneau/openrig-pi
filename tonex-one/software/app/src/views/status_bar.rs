@@ -106,7 +106,7 @@ pub fn show(
                         if narrow {
                             format!("{pedal} · fw {ver}")
                         } else {
-                            format!("{pedal} · fw {ver} · 14-Block DSP · 16 Amps · 16 Cabs")
+                            format!("{pedal} · fw {ver} · 20 blocks · 16 Amps · 16 Cabs")
                         }
                     })
                     .unwrap_or_else(|| {

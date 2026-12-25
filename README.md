@@ -1,177 +1,106 @@
-# OpenRig for ToneX One
+# OpenRig for Raspberry Pi
 
-Open-source desktop rig editor and bare-metal **Neural Amp Modeler (NAM) A2-Lite** firmware for the **IK Multimedia TONEX ONE** and the full-size **TONEX Pedal**, by **[askit.fun](https://askit.fun)**.
+A guitar amp and effects processor that runs on a bare Raspberry Pi 4 with a USB audio interface, and a Windows app to edit it over your network.
 
-**❤️ [Support OpenRig](https://askit.fun/openrig/support/)**: OpenRig is free, with no ads and no tracking. If it's useful to you, a contribution keeps the app and the firmware going.
+It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-one) by [askit.fun](https://askit.fun), moved from the pedal's processor to the Pi: the same app, presets and effects, on a computer that has room for full-size NAM captures, two of them if you like, and for bigger reverbs. There is no Linux on the Pi. The engine is the only program running on it.
 
-**📖 [User guide and manual](https://askit.fun/openrig/tonex-one/#pedal-guide)**: footswitch modes, ALT functions, what the lights mean, the looper, Pedalboard mode, MIDI and the app, with a page for each ([Footswitch](https://askit.fun/openrig/tonex-one/#pg-footswitch) · [Lights](https://askit.fun/openrig/tonex-one/#pg-lights) · [Looper](https://askit.fun/openrig/tonex-one/#pg-looper) · [Pedalboard](https://askit.fun/openrig/tonex-one/#pg-pedalboard) · [MIDI](https://askit.fun/openrig/tonex-one/#pg-midi) · [The app](https://askit.fun/openrig/tonex-one/#pg-app)).
+![The app with a full chain of 20 blocks](docs/app.png)
 
-**🎛️ [SysEx controller protocol](tonex-one/nam-a2/docs/sysex-protocol.md)**: for building controllers that plug into the pedal's USB port (footswitch boards, touchscreens, scripts): presets with names, parameters, effect blocks, tuner, meters and looper, stable across firmware updates. Every effect and its settings are in [`sysex-catalog.json`](tonex-one/nam-a2/docs/sysex-catalog.json).
+> [!NOTE]
+> This is young software, made and tested by one guitarist on one Raspberry Pi 4B. It works well there. Expect rough edges elsewhere, and please report them under **Issues** here, not to the OpenRig for ToneX One project: they didn't make this version and can't help with it.
 
-> [!CAUTION]
-> **USE ENTIRELY AT YOUR OWN RISK — NO WARRANTY, NO LIABILITY**
->
-> This repository contains unofficial, third-party desktop software and custom bare-metal hardware firmware. By downloading, building, flashing, or running anything from this repository, **you assume 100% of the risk**:
->
-> - **Hardware & Flash Risk**: Flashing custom firmware to your pedal can fail, corrupt flash memory, cause loss of presets/settings, void your manufacturer warranty, or render your device inoperable ("bricked"). Always make and safely store a full factory flash backup (Step 2 in the app's Firmware tab) before writing to flash.
-> - **Audio & Equipment Safety**: Real-time DSP, software bugs, or misconfigured levels can produce unexpected loud audio spikes. Always check output, headphone, and monitor volume levels before connecting headphones, studio monitors, or amplifiers.
-> - **No Warranty & Zero Liability**: All software, firmware, source code, binaries, and documentation in this repository are provided **"AS IS"**, without warranty of any kind, express or implied (including merchantability, fitness for a particular purpose, or non-infringement). In no event shall **askit.fun**, the repository owner, or any contributors be liable for any claim, hardware damage, bricked devices, data/preset loss, voided warranties, hearing or equipment damage, or any other direct, indirect, incidental, special, or consequential damages arising out of or in connection with the use or inability to use this repository.
-> - **No Affiliation**: This is an independent open-source project and is **not** affiliated with, endorsed by, or supported by IK Multimedia. All product names and trademarks are the property of their respective owners.
+## What it does
 
-## Supported pedals
+- **Two NAM captures at once, in A2-Full or A2-Lite.** Load `.nam` or `.namb` files (NAM A2 captures) from the app, or use one of 16 built-in amp models.
+- **Two cabs**: your own IRs as `.wav`, or 16 built-in cabinets with two movable mics.
+- **A chain of up to 20 blocks** in any order: two amps, two cabs and 16 effects, in one line or split into two paths.
+- **Effects**: gates, compressors, drives, boosts, fuzz, EQs, dynamic EQ, wah and filters, pitch, chorus, flanger, phaser, rotary, tremolo, delays, reverbs, freeze, feedback, lo-fi and more. Up to two each of delay, reverb, pitch and Mod 1.
+- **Six reverbs that exist only here**: Lush Hall, Lush Plate, Lush Room, Lush Bloom, Lush Choir and Lush Sky.
+- **150 presets** on the SD card, with trails between them, setlists, a looper, a tuner and tap tempo.
+- **A riff recorder**: record up to 30 seconds of dry guitar and let the Pi loop it while you turn knobs.
+- **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
+- **Cable or WiFi.** The app finds the Pi by itself, installs updates over the network, and can go back to the version before.
 
-- **TONEX ONE**: everything below.
-- **TONEX Pedal (full-size)**, new in v1.5.16: the same app, presets and effects, played from its 5 knobs, PARAMETER encoder, display, both footswitches and DIN MIDI. Step 1 boots OpenRig from IK's firmware in one click, and Install and Restore Stock work as on the ONE. Hold footswitch B while powering up to reach the pedal's loader mode at any time (wired in hardware), so your own backup can always go back. Tested on both board versions; thanks to the testers in [#32](https://github.com/askitcommv-bit/openrig-tonex-one/issues/32).
-- **TONEX ONE Plus** and other models: not supported.
+How much it can carry: two A2-Full captures in a row with Lush Sky use 37 % of one core on a Pi 4B, with no dropouts.
 
-Two pedals at once: start OpenRig twice, and each window takes its own pedal.
+## What you need
 
-## Download
+- A **Raspberry Pi 4 Model B**, any memory size, with a good power supply and some cooling. Other models won't work, or haven't been tried (Pi 400, Compute Module 4).
+- A **class-compliant USB audio interface** that runs at 48 kHz.
+- A **microSD card**, an **HDMI screen** (to see the pairing code once) and a **network cable** for the first start.
+- A **Windows PC** (64-bit) on the same network for the app.
 
-Get the latest version from **[Releases](https://github.com/askitcommv-bit/openrig-tonex-one/releases/latest)**.
+| Interface | Tested |
+|---|---|
+| RME Babyface Pro (class-compliant mode) | Yes, daily use |
+| Audient EVO 4 | Yes |
+| Others that are class compliant at 48 kHz | Should work. Tell us. |
 
-**Windows**
-- `OpenRig-for-ToneX-One-v1.6.0.exe`
-- `OpenRig-for-ToneX-One-v1.6.0.exe.sha256`
+## Install
 
-**macOS 11 or later (experimental)**: one universal app for Apple Silicon and Intel, built on GitHub's Mac runners. It is attached to the release a few minutes after it's published.
-- `OpenRig-for-ToneX-One-v1.6.0-macOS.dmg` (or `.zip`), each with a `.sha256`
-- The app isn't notarized yet, so macOS refuses it the first time: open **System Settings -> Privacy & Security** and click **Open Anyway** once. The `.dmg` has a "Read Me First" with the steps.
+Get the two files from [Releases](https://github.com/thuneau/openrig-pi/releases): `OpenRig-Pi-SD-card-….zip` and `OpenRig-Pi-….exe`.
 
-You might also need to run this command after you have allowed it in security settings;
+1. **Turn your speakers or headphones down.** Keep them down until you know how loud it is.
+2. Format the SD card as **FAT32** (this erases it) and copy everything inside the zip onto it. Copy the files themselves, not a folder.
+3. Put the card in the Pi. Connect the audio interface, the HDMI screen (the port next to the power socket) and the network cable, then power it on. After a few seconds the screen shows the status and the Pi's address.
+4. Start the app. Windows may warn you, because the app isn't signed: **More info**, then **Run anyway**. The app looks for the Pi. If it doesn't find it, type the address from the Pi's screen.
+5. Press **Pi** at the top, then **Show the code**, and type the code from the Pi's screen. That pairs this computer. After that you can choose the guitar input, the outputs and the latency there, and set up WiFi.
+6. A new Pi starts in bypass, so you hear the dry guitar. Click **Bypass: ON** above the chain to hear the preset.
 
-```bash
-xattr -cr "/Applications/OpenRig for ToneX One.app"
-```
+Later versions install from the app. It carries the matching version for the Pi: press **Pi**, then **Update to v…**. The new version starts as a trial. If it's good, press **Keep this version**. If not, switch the Pi off and on, and the old one is back.
 
-**Android 10 or later (arm64-v8a)**: full app with phone and tablet layouts, USB-C / USB-OTG connection to the ToneX One pedal, Bluetooth LE MIDI for wireless controllers (such as M-VAVE Chocolate or OpenRig BT Midi on another device - USB-C still connects the pedal to the app), TONE3000 browser, AAudio DI looper/monitor, USB firmware Step 1 RAM boot + Steps 2/3 over USB MIDI, and in-app SHA-256 verified updates.
-- `OpenRig-for-ToneX-One-v1.6.0.apk`
-- `OpenRig-for-ToneX-One-v1.6.0.apk.sha256`
+## Good to know
 
-**Linux**: build from source (below).
+- **Latency** is a setting: the Pi holds 144, 96 or 64 samples in reserve (3, 2 or 1.3 ms). The interface and USB add their own.
+- **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb plays there as the ordinary reverb nearest to it.
+- **Older NAM captures** (made before A2) are too big for this engine.
+- **Security**: changing the Pi itself (updates, WiFi, restart) takes a paired app. Changing sounds doesn't: anyone on your network can. Don't open its ports to the internet.
+- **Browsing TONE3000 inside the app** needs a TONE3000 key of your own. Files you downloaded there load as usual.
 
-The app has a built-in updater: it checks this repository's releases and verifies the SHA-256 checksum before it installs anything. On Linux it fetches the release and rebuilds from your source folder.
+## Not there yet
 
-### Build Provenance & Code Signing
+Reverbs from impulse response files, effects you can load like captures, more modulation, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
 
-The Windows and macOS files (`.exe`, `.dmg` and `.zip`) are built by GitHub Actions and carry cryptographic SLSA build provenance attestations (`actions/attest-build-provenance`). Releases before v1.6.0 may not carry them. Verify an asset with the GitHub CLI:
+## Build it yourself
+
+**The Pi**, on Linux with `gcc-aarch64-linux-gnu`, `g++-aarch64-linux-gnu`, Python 3 and `patch`:
 
 ```sh
-gh attestation verify <file> --repo askitcommv-bit/openrig-tonex-one
+git clone https://github.com/thuneau/openrig-pi
+git clone --branch evo4 https://github.com/thuneau/circle
+cd openrig-pi/raspberry-pi
+./build.sh ../../circle                       # makes kernel8-rpi4.img
+./sdcard.sh kernel8-rpi4.img /tmp/sdcard      # adds the Raspberry Pi's start files
 ```
 
-Windows Authenticode code signing is configured for free open-source signing via the **SignPath Foundation** once enrollment is active (earlier and pre-enrollment builds, including `v1.6.0`, are unsigned and may show a Windows SmartScreen or Smart App Control prompt). See the [Code signing policy](CODE_SIGNING_POLICY.md) for scope, roles, and verification details.
+**The app**, with Rust, on Windows:
 
-## Highlights
-
-- **150 Presets, 1 ms** — 50 banks of three presets with names and search, and about 1.0 ms from input to output with one NAM capture playing (measured on a TONEX ONE, new in v1.6.0).
-- **14-Block Freely Reorderable Signal Chain** — Drag & drop any block, right-click to **Copy / Paste** effects across presets, and freely **reassign any of the 10 FX slots** to Dynamics, Pitch/Octave, Filter/Wah, Drive, EQ, Mod 1, Mod 2/Rotary, Delay, or Reverb.
-- **Dual Amp & Dual Cab Studio** — Run real-time **NAM A2-Lite** neural captures (`.nam` / `.namb`) or **16 built-in 2×-oversampled tube & bass amp models**, paired with custom `.wav` IRs or **16 cabinets with an interactive Dual-Mic Studio**.
-- **2-Path Parallel Split & Merge** — Y-Split or Frequency Crossover routing with Path A/B Level, Stereo Pan, Phase 180°, and Blend.
-- **Gapless Trails & Extended Footswitch Cycle** — Delay/reverb trails across preset switches, A/B, Stomp, and 2–16 slot Extended Cycle with 4-LED bank colors and long-press chromatic tuner.
-- **Low-Latency PC Audio Mirroring & Dry DI Looper (Windows)** — WASAPI Exclusive / `IAudioClient3` Shared monitoring with live Monitor Volume (`-24` to `+24 dB` soft-limited), USB Re-Amp send, and built-in PC Dry DI Riff Looper.
-- **Starter Pack: a Ready Setlist of NAM Captures** - Eighteen well-known full-rig captures from TONE3000, clean to metal and bass (six banks of three on the TONEX Pedal), with fitting effects and levels matched: as a setlist of their own, or, on firmware with 150 slots, into free banks of the setlist you have open. Find it in the **TONEX Setlists** panel: **... menu -> Starter pack... (TONE3000)**. It downloads with your own TONE3000 sign-in (nothing is shipped with the app); then **Push to Pedal**.
-- **Built-In TONE3000 Browser & 3-Step Reversible Firmware Installer** — Try the firmware in RAM first, back up your factory flash before writing, and restore anytime.
-- **Precision Controls** — Mouse-wheel smallest-step fine-tuning on every hovered slider, plus keyboard & MIDI CC/footswitch mapping.
-- **Eight Classic-Pedal Compressors with Live Meters** — Opto, VCA Studio, Dyna, Ross, Blend, CS-3, FET and Squeezer, voiced after the pedals they're named for, with a live Gain bar and In / Out meters on the card.
-- **Auto-Save on the Pedal** — Edits made with the pedal's knobs or a controller plugged into it are saved on their own at the next quiet moment (tap ALT 5 times to turn it on or off). OpenRig takes them in when it next connects.
-- **See What's Unsaved** — Changed blocks and settings are marked in red, with the saved value shown on each slider.
-- **Fits Smaller Screens** — On short screens the chain switches to compact tiles. Drag the line under the chain to share the height, fold the preset panel away, and zoom with Ctrl − / + / 0.
-- **Pedal Knobs Everywhere** — Bass / Mid / Treble also drive the 3-band and 10-band EQs.
-
-## Repository Layout
-
-- [`tonex-one/software/`](tonex-one/software/) - Rust / `egui` desktop & Android editor (`OpenRig for ToneX One`)
-- [`tonex-one/nam-a2/`](tonex-one/nam-a2/) - Bare-metal Cortex-M7 (`i.MX RT1061`) NAM A2-Lite DSP, USB Audio & USB-MIDI firmware (`FW v1.4.14`)
-- [`core/`](core/) - Shared hardware-agnostic Rust crates (`openrig-core`, `openrig-audio`, `openrig-midi`, `openrig-usb`, `openrig-fx`, `openrig-nam`, `pod-tone3000`)
-
-## Build from Source
-
-### Windows
-
-```bash
-cargo build --release --manifest-path tonex-one/software/Cargo.toml -p tonex-one-software
+```sh
+set OPENRIG_PI_IMAGE=C:\path\to\kernel8-rpi4.img
+cargo build --release --manifest-path tonex-one/software/Cargo.toml -p tonex-one-software --bin openrig-tonex-one
 ```
 
-Optional: set `TONE3000_PUBLISHABLE_KEY=t3k_pub_...` at build time to pre-configure the TONE3000 community browser.
+Name the program `OpenRig-Pi.exe`, or start it with `--pi`: that is how it knows it's for a Pi.
 
-### macOS
+How it works inside, and the tests: [raspberry-pi/README.md](raspberry-pi/README.md).
 
-The release build comes from the **macOS build** workflow (`.github/workflows/macos.yml`), which runs on every `v*` tag and can be started by hand under **Actions**. To build on your own Mac:
+| Folder | What it is |
+|---|---|
+| `raspberry-pi/` | Everything that is only for the Pi: start-up, USB audio, network, SD card, lush reverbs |
+| `tonex-one/nam-a2/fw/` | The pedal's firmware. The Pi runs its engine; changes for the Pi are marked `OPENRIG_PI` |
+| `tonex-one/software/`, `core/` | The app |
 
-```bash
-sh tonex-one/software/scripts/package-macos.sh
-```
+The pages in `tonex-one/` and `core/` come from OpenRig for ToneX One and describe the pedal.
 
-It builds both architectures, merges them into one universal `OpenRig for ToneX One.app`, and writes the `.dmg` / `.zip` with checksums to `tonex-one/software/dist/`. Details: [`tonex-one/software/packaging/macos/README.md`](tonex-one/software/packaging/macos/README.md).
+## Thanks and licenses
 
-### Linux (Experimental / Untested — Build from Source)
+- [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-one) by askit.fun: the engine, the effects and the app. MIT. If you like this, [support them](https://askit.fun/openrig/support/).
+- [Circle](https://github.com/rsta2/circle) by Rene Stange: what replaces an operating system on the Pi. GPL v3.
+- [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler) by Steven Atkinson, and [TONE3000's A2 engines](https://github.com/tone-3000/embedded). MIT.
+- [Monocypher](https://monocypher.org) by Loup Vaillant, [hostap](https://github.com/rsta2/hostap) for WiFi (BSD), and the start files and WiFi firmware for the Raspberry Pi by Broadcom, Cypress and Raspberry Pi Ltd, under their own licenses.
 
-> [!WARNING]
-> **Linux support is experimental and UNTESTED on real Linux desktop hardware.** It has been compile-checked on `x86_64-unknown-linux-gnu`, but runtime behavior (including Wayland/X11 UI, ALSA USB-MIDI, and `/dev/hidraw*` NXP SDP firmware booting) has **not** been tested on a physical Linux system. Build and run entirely at your own risk, and always back up your factory flash before flashing.
+The source in this repository is under the [MIT License](LICENSE), except where a file says otherwise. The finished program for the Pi (`kernel8-rpi4.img`) contains Circle, so it is distributed under the [GNU GPL v3](raspberry-pi/LICENSE-GPL-3.0.txt). This repository, together with [thuneau/circle](https://github.com/thuneau/circle/tree/evo4), is its source.
 
-Because Linux distributions vary widely, prebuilt Linux binaries are not provided—compile natively for your distro instead:
+**No warranty.** Software like this can make sudden loud noises. Protect your ears and speakers. You use it at your own risk.
 
-1. **Install Rust and minimal build dependencies** (uses `xdg-portal` for native file dialogs and `curl` for HTTPS, so no GTK3 or OpenSSL dev headers are required; D-Bus headers are for the optional Secret Service keyring used by TONE3000 sign-in):
-   - **Debian / Ubuntu**:
-     ```bash
-     sudo apt install build-essential pkg-config libasound2-dev libdbus-1-dev curl
-     ```
-   - **Fedora**:
-     ```bash
-     sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel dbus-devel curl
-     ```
-   - **Arch Linux**:
-     ```bash
-     sudo pacman -S base-devel pkgconf alsa-lib dbus curl
-     ```
-2. **Build** (optional smoke: `cargo test --manifest-path core/Cargo.toml -p pod-tone3000` first):
-   ```bash
-   cargo build --release --manifest-path tonex-one/software/Cargo.toml -p tonex-one-software
-   ```
-3. **Add it to your applications menu** (optional). `cargo build` only compiles the binary, so the desktop menu doesn't list it yet. Run this from the repo root to install the binary, icon and menu entry for your user (no `sudo` needed). Run it again after each rebuild:
-   ```bash
-   sh core/packaging/linux/install.sh --binary tonex-one/software/target/release/tonex-one-software --id openrig-tonex-one --name "OpenRig for ToneX One" --comment "Editor for the ToneX One pedal, by askit.fun" --icon tonex-one/software/assets/logo/icon-512.png
-   ```
-   To remove it later: `sh core/packaging/linux/install.sh --id openrig-tonex-one --uninstall`.
-4. **Launch the app**: open **OpenRig for ToneX One** from your applications menu, or run it from a terminal:
-   ```bash
-   ~/.local/bin/openrig-tonex-one
-   ```
-   Skipped step 3? Run the build directly from the repo root instead: `./tonex-one/software/target/release/tonex-one-software`.
-   Later updates are one click: when the app shows a new version, **Update & Rebuild** rebuilds it from this folder in the background, then **Restart to update**.
-5. **Optional `udev` rule for Firmware Step 1 (NXP SDP RAM boot without `sudo`)**. One command writes the rule and reloads udev (asks for your password once):
-   ```bash
-   sh core/packaging/linux/install.sh --id openrig-tonex-one --udev 1fc9:0135
-   ```
-
-**Current Linux feature notes:**
-- **Included (untested on real hardware)**: Full `egui` Wayland/X11 editor, ALSA USB-MIDI pedal control (`midir`), `.nam` / `.wav` IR uploads, preset/setlist management, TONE3000 community browser (sign-in via `xdg-open` + PKCE; token in freedesktop Secret Service when available), update check (`curl`), Step 1 RAM boot (`/dev/hidraw*`), and Step 2/3 Backup & Install (USB-MIDI SysEx).
-- **Firmware recovery**: if Step 3 is interrupted, hold the stomp while plugging USB-C to force mask-ROM Serial Download Mode (VID `1fc9:0135`) and use Step 1 / Restore — see `tonex-one/nam-a2/docs/pedal-guide.md` (SDP mode).
-- **WSL2**: the editor builds and runs under WSLg. With the pedal attached through `usbipd-win`, the stock WSL kernel (6.6.x) has USB audio and `/dev/hidraw*`, but it is built without the ALSA sequencer (`CONFIG_SND_SEQUENCER`), so `midir` finds no MIDI ports and the editor can't talk to the pedal. Use the Windows build for hardware, or a custom WSL kernel with the sequencer enabled.
-- **Windows and macOS only for now**: Built-in PC Audio Mirroring (`openrig-audio` WASAPI) and PC Dry DI Looper. Once flashed, the ToneX One pedal itself is a class-compliant USB Audio + USB MIDI device and can be routed directly via PipeWire, JACK, or ALSA.
-
-### Android
-
-The Android APK is built without Gradle using the Android SDK tools and `cargo-ndk` (Windows PowerShell, PowerShell 7 on macOS/Linux):
-
-1. Install the Android SDK (build-tools, platform 35+), NDK r26+, JDK 17+ (21 recommended), `rustup target add aarch64-linux-android`, and `cargo install cargo-ndk`.
-2. From the repository root, run:
-   ```powershell
-   pwsh core/packaging/android/build-apk.ps1 -App tonex-one/software/app -AllowNoKey
-   ```
-   Add `-Install` to install directly onto a connected ADB device, or drop `-AllowNoKey` with `TONE3000_PUBLISHABLE_KEY` set to pre-configure TONE3000. Full signing and setup details: [`core/packaging/android/README.md`](core/packaging/android/README.md).
-
-### Core Unit Tests
-
-```bash
-cargo test --manifest-path core/Cargo.toml -p openrig-audio -p openrig-core -p openrig-midi -p openrig-fx -p openrig-nam
-```
-
-## Credits & License
-
-- **Neural Amp Modeler (NAM)** — Steven Atkinson ([github.com/sdatkinson/neural-amp-modeler](https://github.com/sdatkinson/neural-amp-modeler), MIT)
-- **TONE3000 Embedded** — Embedded A2 engines & community tone library ([github.com/tone-3000/embedded](https://github.com/tone-3000/embedded), MIT)
-- **egui / eframe**, **midir**, **rfd**, **serde**, **windows-rs**, **anyhow**, and **Teensyduino `imxrt.h`**
-
-Released under the [MIT License](LICENSE) — provided **"AS IS"** with no warranty or liability of any kind. Use entirely at your own risk.
+An independent project, not affiliated with askit.fun, IK Multimedia, Raspberry Pi Ltd, RME, Audient, Lexicon or any other company named here. The names belong to their owners.

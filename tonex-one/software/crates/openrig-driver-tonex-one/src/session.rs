@@ -180,7 +180,7 @@ pub struct TonexSession {
     hw_in_peak: f32,
     hw_out_peak: f32,
     comp_meters: [pod_midi::tonex_comp::CompMeter; 10],
-    stomp_lock_mask: u16,
+    stomp_lock_mask: u32,
     looper_state: Option<LooperState>,
     /// Active sequential 16-slot pull from hardware: `(next_slot, pulled_count, asked_at)`.
     pull_all: Option<(u8, u8, Instant)>,
@@ -3144,7 +3144,7 @@ impl Session for TonexSession {
             DeviceCommand::ToggleBlockLock(block) => {
                 let blk = block as usize;
                 if blk < FX_NUM_BLOCKS {
-                    self.stomp_lock_mask ^= 1u16 << blk;
+                    self.stomp_lock_mask ^= 1u32 << blk;
                     if let Some(midi) = &mut self.midi {
                         let _ = midi.set_stomp_lock_mask(self.stomp_lock_mask);
                     }

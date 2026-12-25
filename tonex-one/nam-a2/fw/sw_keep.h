@@ -18,7 +18,11 @@
 
 #include <stdint.h>
 
+#ifdef OPENRIG_PI
+#define SW_KEEP_BLOCKS 20u /* FX_NUM_BLOCKS */
+#else
 #define SW_KEEP_BLOCKS 14u
+#endif
 
 enum {
     SW_KIND_PLAIN = 0, /* no ring memory */

@@ -1,0 +1,9 @@
+# OpenRig on a Raspberry Pi 4
+arm_64bit=1
+kernel_address=0x80000
+initial_turbo=0
+
+[pi4]
+armstub=armstub8-rpi4.bin
+kernel=kernel8-rpi4.img
+max_framebuffers=2

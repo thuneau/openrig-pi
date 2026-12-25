@@ -1,0 +1,1 @@
+sounddev=sndusb soundopt=32 usbsoundchannels=4,4 loglevel=4 usbpowerdelay=1000

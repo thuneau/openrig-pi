@@ -8,8 +8,24 @@ use pod_midi::tonex::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// The effect types that have no block of their own (Acoustic..Extended) are 14..18 in the file, as
+/// OpenRig for ToneX has them.
+mod type_in_file {
+    use pod_midi::tonex::{FX_ACOUSTIC, FX_DYNEQ};
+    use serde::{Deserialize, Deserializer, Serializer};
+    const MOVED: usize = FX_ACOUSTIC - 14;
+    pub fn serialize<S: Serializer>(b: &usize, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u64(if (FX_ACOUSTIC..=FX_DYNEQ).contains(b) { b - MOVED } else { *b } as u64)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+        let b = usize::deserialize(d)?;
+        Ok(if (14..=FX_DYNEQ - MOVED).contains(&b) { b + MOVED } else { b })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FxPresetEntry {
+    #[serde(with = "type_in_file")]
     pub block: usize,
     pub name: String,
     pub model: u8,
@@ -207,6 +223,22 @@ impl FxFavorites {
         self.items.retain(|e| !(e.block == block && e.name == name));
         if self.items.len() != before {
             self.save();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pod_midi::tonex::{FX_ACOUSTIC, FX_DYNEQ};
+
+    #[test]
+    fn favourites_keep_the_numbers_openrig_for_tonex_uses() {
+        for (block, file) in [(FX_GATE, 0), (FX_CAB2, 13), (FX_ACOUSTIC, 14), (FX_DYNEQ, 18)] {
+            let e = FxPresetEntry { block, name: "a".into(), model: 0, p: [0; 4], extras: None };
+            let v = serde_json::to_value(&e).unwrap();
+            assert_eq!(v["block"], file);
+            assert_eq!(serde_json::from_value::<FxPresetEntry>(v).unwrap().block, block);
         }
     }
 }

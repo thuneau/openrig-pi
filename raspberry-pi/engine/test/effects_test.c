@@ -65,6 +65,25 @@ int main(void) {
         puts("");
     }
     dsp_set_fx_enable(FX_FILTER, 0);
+    /* The same effect sounds the same in every one of the general blocks, the Pi's further ones too. */
+    static const uint8_t SLOTS[] = { FX_SLOT_BLOCKS }, TYPE[] = { FXCAT_COMP << 3 | 2, FXCAT_DRIVE << 3 | 1, FXCAT_MOD2 << 3, FXCAT_DELAY << 3, FXCAT_REVERB << 3 | 5, FXCAT_EXT << 3 | 5, FXCAT_EQ << 3 | 5, FXCAT_FILTER << 3 | 1 };
+    for (unsigned s = 0; s < sizeof SLOTS; s++) {
+        fx_block_t clean[FX_NUM_BLOCKS]; memcpy(clean, dsp_state()->fx, sizeof clean); /* the limited types count switched off ones */
+        for (unsigned k = 0; k < sizeof SLOTS; k++) dsp_set_fx_model(SLOTS[k], FXCAT_GATE << 3);
+        for (unsigned ty = 0; ty < sizeof TYPE; ty++) {
+            const uint8_t b = SLOTS[s];
+            dsp_set_fx_model(b, TYPE[ty]); for (int k = 0; k < 4; k++) dsp_set_fx_param(b, (uint8_t)k, 80);
+            dsp_set_fx_ext_p(-1, b, (const uint8_t[4]){ 20, 0, 0, 0 }); dsp_set_fx_out_vol(-1, b, 70);
+            eq_ext_cfg_t q = { .level_cc = 64, .flags = 0x40 }; for (int k = 0; k < EQ_EXT_MAX_BANDS; k++) q.bands[k] = (eq_ext_band_t){ (uint8_t)(20 + 10 * k), (uint8_t)(30 + 8 * k), 40 };
+            dsp_set_eq_ext_block(-1, b, &q); if (b != FX_EQ) dsp_set_eq_cut_block(-1, b, 40, 90, 0);
+            rewind_guitar(); play(3 * LEN, 0); dsp_set_fx_enable(b, 1); rewind_guitar(); play(3 * LEN, 0); rewind_guitar(); play(LEN, wet); dsp_set_fx_enable(b, 0);
+            dsp_set_eq_cut_block(-1, b, 0, 127, 0); dsp_set_fx_out_vol(-1, b, 64);
+            static double base[sizeof TYPE]; double w = 0, d = 0; for (int i = 0; i < LEN * 48; i++) { w += wet[i] * wet[i]; d += (wet[i] - dry[i]) * (wet[i] - dry[i]); }
+            w = 10 * log10(w / e + 1e-12); if (!s) base[ty] = w;
+            if (d < 1e-4 * e || (fabs(w - base[ty]) > 1.5 && b != FX_EQ)) { printf("type %02x in block %u: %.1f dB, in the first block %.1f dB\n", TYPE[ty], b, w, base[ty]); bad++; }
+        }
+        for (unsigned k = 0; k < sizeof SLOTS; k++) dsp_set_fx_model(SLOTS[k], clean[SLOTS[k]].model);
+    }
     for (int blk = FX_NAM1; blk <= FX_NAM2; blk++) for (int m = 1; m <= 16; m++) {
         dsp_set_fx_model((uint8_t)blk, (uint8_t)m); dsp_set_fx_enable((uint8_t)blk, 1); play(200, 0); rewind_guitar(); play(LEN / 4, wet);
         double d = 0; for (int i = 0; i < LEN / 4 * 48; i++) d += (wet[i] - dry[i]) * (wet[i] - dry[i]); if (d < 1e-4 * e) { printf("amp %d in block %d does nothing\n", m, blk); bad++; }

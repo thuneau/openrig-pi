@@ -58,6 +58,9 @@ typedef struct {
 #define EQ_CUT_EXT_MAX      3u
 #define EQ_CUT_EXT_WIRE_LEN (EQ_CUT_EXT_MAX * 4u) /* 3 x { blk|0x7F, lo_cc, hi_cc, slopes } = 12 B */
 #define EQ_CUT_EXT_EMPTY    0x0Fu
+/* The Pi has a slot 15: an entry for it always cuts something, an empty one never does. */
+#define EQ_CUT_EXT_IS_EMPTY(x) (((x)->sidx_slopes & 0x0Fu) == EQ_CUT_EXT_EMPTY && \
+                                (FX_ASSIGNABLE_SLOTS < 16 || ((x)->lo_cc == EQ_CUT_LO_OFF && (x)->hi_cc >= EQ_CUT_HI_OFF && (x)->sidx_slopes == EQ_CUT_EXT_EMPTY)))
 
 typedef struct {
     uint8_t sidx_slopes; /* bits0..3: slot index 0..9 (0x0F=empty), bits4..5: lo_sl, bits6..7: hi_sl */
@@ -81,6 +84,7 @@ typedef struct {
 #define KNOB_ALL_COUNT    4u    /* 0 = Bass, 1 = Mid, 2 = Treble, 3 = Main */
 #define KNOB_LAYERS       2u    /* 0 = Main, 1 = ALT */
 #define KNOB_BUILTIN      0x7Fu /* target.block: the knob's built-in job */
+#define KNOB_BLOCKS       14u   /* blocks a knob can turn: the Pi's further ones share their numbers with KNOB_BLK_EXT */
 #define KNOB_BLK_EXT      14u   /* virtual block for non-FX parameters (Input/Output/Split/Cab Mics/EQ) */
 #define KNOB_EXT_COUNT    33u   /* pidx 0..32 under KNOB_BLK_EXT */
 #define KNOB_MAP_MAGIC    0x4Bu /* 'K' */
@@ -151,7 +155,7 @@ typedef struct {
     uint8_t magic;
     uint8_t div[FX_NUM_BLOCKS];
     uint8_t rsv;
-} tempo_cfg_t; /* 16 B */
+} tempo_cfg_t; /* 16 B with 14 blocks */
 
 typedef struct {
     float      gain;
@@ -188,7 +192,7 @@ typedef struct {
     uint8_t    tuner_mute;        /* 1 = Mute guitar output while Tuner is active (CC 32, default ON) */
     uint8_t    stomp_hold_action; /* 0 = Tuner (default), 1 = Bypass (CC 34, persisted) */
     uint8_t    pb_focus;          /* 0..FX_NUM_BLOCKS-1: focused block in Mode 4 (Pedalboard Mode, CC 35) */
-    uint16_t   stomp_lock_mask;   /* bit blk = preserve fx[blk].enabled across preset switches (SysEx 0x3D) */
+    uint32_t   stomp_lock_mask;   /* bit blk = preserve fx[blk].enabled across preset switches (SysEx 0x3D) */
     uint8_t    nam1_ready;        /* 1 if NAM 1 engine has a loaded capture */
     uint8_t    nam2_ready;      /* 1 if NAM 2 engine has a loaded capture */
     uint8_t    cab1_ir_ready;   /* 1 if CAB 1 has a custom .wav IR loaded */

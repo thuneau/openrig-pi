@@ -39,7 +39,7 @@ void pi_fpu_setup(void) {
  * own cab, so the cab block is off. Preset 3 plays the Full size through the ambient effects. */
 static void test_capture_presets(void) {
     static float full[PI_LITE_WEIGHTS];
-    static const char *const names[3] = { "HD30 Edge A2-FULL", "HD30 Edge A2-LITE", "HD30 FULL Ambient" };
+    static const char *const names[3] = { "Capture A2-Full", "Capture A2-Lite", "Capture + Ambient" };
     uint32_t crc;
     if (pi_full_store_weights(pi_capture_lite() + PI_LITE_WEIGHTS, &crc)) return;
     pi_full_handle(full, crc);

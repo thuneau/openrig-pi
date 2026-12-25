@@ -480,13 +480,13 @@ COLD_TEXT static void nam_cal_sysex_set(const uint8_t *p) {
 
 /* Wire helpers for per-slot extra EQ HP/LP cuts (v1.3.62): 12 bytes = 3 x { blk|0x7F, lo, hi, slopes }. */
 COLD_RODATA static const uint8_t k_sidx_to_blk[FX_ASSIGNABLE_SLOTS] = {
-    FX_GATE, FX_COMP, FX_DRIVE, FX_EQ, FX_MOD, FX_DELAY, FX_REVERB, FX_PITCH, FX_FILTER, FX_MOD2
+    FX_SLOT_BLOCKS
 };
 
 COLD_TEXT static int eq_cut_ext_to_wire(const eq_cut_ext_t *ext, uint8_t out[EQ_CUT_EXT_WIRE_LEN]) {
     for (unsigned i = 0; i < EQ_CUT_EXT_MAX; i++) {
         uint8_t sidx = ext->e[i].sidx_slopes & 0x0Fu;
-        if (sidx < FX_ASSIGNABLE_SLOTS) {
+        if (sidx < FX_ASSIGNABLE_SLOTS && !EQ_CUT_EXT_IS_EMPTY(&ext->e[i])) {
             out[i * 4u + 0u] = k_sidx_to_blk[sidx];
             out[i * 4u + 1u] = ext->e[i].lo_cc & 0x7Fu;
             out[i * 4u + 2u] = ext->e[i].hi_cc & 0x7Fu;
@@ -517,7 +517,7 @@ COLD_TEXT static void send_eq_cut_blk_state(uint8_t target) {
 
 COLD_TEXT static void eq_cut_blk_sysex_set(const uint8_t *p) {
     int slot_arg   = resolve_slot_arg(p[0], 1, 0);
-    uint8_t blk    = p[1] & 0x0Fu;
+    uint8_t blk    = p[1] & 0x1Fu;
     uint8_t lo_cc  = p[2] & 0x7Fu;
     uint8_t hi_cc  = p[3] & 0x7Fu;
     uint8_t slopes = p[4] & 0x0Fu;
@@ -650,7 +650,7 @@ COLD_TEXT static void send_fx_state(const dsp_state_t *st, uint8_t opcode, int s
     out[k++] = st->nam1_ready & 1u;
     out[k++] = st->nam2_ready & 1u;
     out[k++] = (uint8_t)FX_NUM_BLOCKS;
-    for (int i = 0; i < FX_NUM_BLOCKS; i++) out[k++] = st->chain_order[i] & 0x0Fu;
+    for (int i = 0; i < FX_NUM_BLOCKS; i++) out[k++] = st->chain_order[i] & 0x1Fu;
     for (int i = 0; i < FX_NUM_BLOCKS; i++) {
         out[k++] = st->fx[i].enabled & 1u;
         out[k++] = st->fx[i].model & 0x7Fu;
@@ -1477,6 +1477,7 @@ COLD_TEXT static void persist_tmp_fill(openrig_persist_tmp_t *t) {
     memset(t, 0, sizeof(*t));
     t->magic = PERSIST_TMP_MAGIC;
     t->bpm_x10 = g_saved_bpm_x10;
+    t->reserved[0] = (uint8_t)(dsp_state()->stomp_lock_mask >> 16); /* the Pi's blocks 16 up (0 on a pedal) */
     t->crc32 = qspi_crc32((const uint8_t *)t, (uint32_t)offsetof(openrig_persist_tmp_t, crc32));
 }
 
@@ -1486,7 +1487,7 @@ COLD_TEXT static int persist_tmp_valid(const openrig_persist_tmp_t *t) {
 }
 
 COLD_TEXT static int persist_tmp_same(const openrig_persist_tmp_t *t) {
-    return persist_tmp_valid(t) && t->bpm_x10 == g_saved_bpm_x10;
+    return persist_tmp_valid(t) && t->bpm_x10 == g_saved_bpm_x10 && t->reserved[0] == (uint8_t)(dsp_state()->stomp_lock_mask >> 16);
 }
 
 COLD_TEXT static void persist_tmp_load(const openrig_persist_tmp_t *t) {
@@ -1767,7 +1768,8 @@ COLD_TEXT static void persist_restore_presets(int from_flash) {
         st->pedal_lock = (uint8_t)(((ext->reserved[0] >> 1) & 3u) != 0u); /* v1.3.70-73 level 2: locked */
         st->knob_pickup = (uint8_t)((ext->reserved[0] >> 3) & 1u);
         st->input_pad   = (uint8_t)((ext->reserved[0] >> 4) & 1u);
-        st->stomp_lock_mask   = (uint16_t)(ext->reserved[1] | ((uint16_t)ext->reserved[2] << 8));
+        st->stomp_lock_mask   = (uint32_t)ext->reserved[1] | ((uint32_t)ext->reserved[2] << 8);
+        if (persist_tmp_valid(&g_persist_sec.tmp)) st->stomp_lock_mask |= (uint32_t)g_persist_sec.tmp.reserved[0] << 16;
     }
 
     uint8_t target = hdr->active_slot & 0x0Fu;
@@ -3239,7 +3241,7 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
         if (slot_i < (int)PROTO_SLOTS) proto_send_presets();
     } else if (cmd == 0x32u && plen >= FX_NUM_BLOCKS) { /* FX_SET_ORDER: <b0..b8> */
         uint8_t ord[FX_NUM_BLOCKS];
-        for (int i = 0; i < FX_NUM_BLOCKS; i++) ord[i] = p[i] & 0x0Fu;
+        for (int i = 0; i < FX_NUM_BLOCKS; i++) ord[i] = p[i] & 0x1Fu;
         int ok = dsp_set_chain_order(ord);
         uint8_t ack[8] = { 0xF0, 0x7D, 0x4E, 0x32, 0x72, (uint8_t)(ok ? 0 : 1), 0x00, 0xF7 };
         usb_midi_send_sysex(ack, sizeof(ack));
@@ -3257,7 +3259,7 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
         uint8_t slot = (uint8_t)slot_i;
         uint8_t ord[FX_NUM_BLOCKS];
         fx_block_t fxb[FX_NUM_BLOCKS];
-        for (int i = 0; i < FX_NUM_BLOCKS; i++) ord[i] = p[8 + i] & 0x0Fu;
+        for (int i = 0; i < FX_NUM_BLOCKS; i++) ord[i] = p[8 + i] & 0x1Fu;
         int base = 8 + FX_NUM_BLOCKS;
         for (int i = 0; i < FX_NUM_BLOCKS; i++) {
             int o = base + i * 6;
@@ -3412,11 +3414,11 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
         r[n++] = 0xF7;
         usb_midi_send_sysex(r, n);
     } else if (cmd == 0x37u && plen >= 2) { /* FX_SET_MODEL: <block 0..13> <model 0..127> (raw: no type rules) */
-        dsp_set_fx_model(p[0] & 0x0Fu, p[1] & 0x7Fu);
+        dsp_set_fx_model(p[0] & 0x1Fu, p[1] & 0x7Fu);
     } else if (cmd == 0x18u && plen >= 2) {
         /* SET_BLOCK_TYPE (v1.3.55): <block> <model> [flags PT_SW_*]: the type switch with the pedal's
          * rules and per-type memory. Reply 0x1C <block> <model now> <status PT_*>, then 0x73 and 0x1B. */
-        uint8_t blk = p[0] & 0x0Fu, now = 0u;
+        uint8_t blk = p[0] & 0x1Fu, now = 0u;
         int r = pt_switch_type(blk, p[1] & 0x7Fu, (plen >= 3) ? (uint8_t)(p[2] & 0x7Fu) : 0u, &now);
         uint8_t ack[9] = { 0xF0, 0x7D, 0x4E, 0x32, 0x1C, blk, (uint8_t)(now & 0x7Fu), (uint8_t)r, 0xF7 };
         usb_midi_send_sysex(ack, sizeof(ack));
@@ -3506,8 +3508,9 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
         sysex_append_slot_hi(ack, &an, slot_arg);
         ack[an++] = 0xF7;
         usb_midi_send_sysex(ack, (uint32_t)an);
-    } else if (cmd == 0x3Du && plen >= 2) { /* STOMP_LOCK_MASK (#7): <lo7> <hi7> -> reply 0x7D */
-        uint16_t mask = (uint16_t)((p[0] & 0x7Fu) | ((uint16_t)(p[1] & 0x7Fu) << 7));
+    } else if (cmd == 0x3Du && plen >= 2) { /* STOMP_LOCK_MASK (#7): <lo7> <hi7> [top7: the Pi] -> reply 0x7D */
+        uint32_t mask = (uint32_t)(p[0] & 0x7Fu) | ((uint32_t)(p[1] & 0x7Fu) << 7);
+        if (FX_NUM_BLOCKS > 14 && plen >= 3) mask |= (uint32_t)(p[2] & 0x7Fu) << 14;
         dsp_state()->stomp_lock_mask = mask;
         (void)persist_save_header_settings();
         uint8_t ack[8] = { 0xF0, 0x7D, 0x4E, 0x32, 0x7D, (uint8_t)(mask & 0x7Fu), (uint8_t)((mask >> 7) & 0x7Fu), 0xF7 };

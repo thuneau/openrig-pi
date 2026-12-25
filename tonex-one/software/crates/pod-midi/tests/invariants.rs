@@ -91,7 +91,7 @@ fn sysex_struct_wire_roundtrips_are_7bit_clean() {
             for knob in 0..4 {
                 if rng.u8() & 1 == 0 {
                     km.layers[layer][knob] = Some(TonexKnobTarget {
-                        block: rng.u8() % (FX_NUM_BLOCKS as u8),
+                        block: rng.u8() % (pod_midi::tonex::TONEX_BLOCKS as u8),
                         pidx: rng.u8() % 4,
                     });
                 }
