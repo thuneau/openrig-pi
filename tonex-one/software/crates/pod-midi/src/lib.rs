@@ -5,6 +5,7 @@
 // the app's `midi_surface` runs them. This crate keeps the ToneX map, router and pedal protocol.
 pub mod map;
 pub mod net;
+pub mod pi_admin;
 pub mod quick_setup;
 pub mod resample;
 pub mod router;

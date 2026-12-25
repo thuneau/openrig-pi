@@ -23,6 +23,18 @@ fn main() {
         _ => "local".to_string(),
     };
     println!("cargo:rustc-env=TONEX_BUILD={build}");
+    // The Raspberry Pi version this app brings along (OPENRIG_PI_IMAGE = its image file), if any.
+    println!("cargo:rerun-if-env-changed=OPENRIG_PI_IMAGE");
+    let image = std::env::var("OPENRIG_PI_IMAGE").ok().filter(|p| !p.is_empty());
+    let code = match &image {
+        Some(p) => {
+            println!("cargo:rerun-if-changed={p}");
+            format!("pub const PI_IMAGE: Option<&[u8]> = Some(include_bytes!({p:?}));")
+        }
+        None => "pub const PI_IMAGE: Option<&[u8]> = None;".to_string(),
+    };
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("pi_image.rs");
+    std::fs::write(out, code).expect("pi_image.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=app.manifest");
         println!("cargo:rerun-if-changed=app.rc");

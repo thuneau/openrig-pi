@@ -28,7 +28,7 @@ pub(crate) fn set_address(a: String) {
 }
 
 /// The address as typed, without the usual port.
-fn short(a: &str) -> String {
+pub(crate) fn short(a: &str) -> String {
     a.strip_suffix(&format!(":{}", pod_midi::net::PI_PORT)).unwrap_or(a).to_string()
 }
 

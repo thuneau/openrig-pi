@@ -1,6 +1,6 @@
-# OpenRig Pi v0.8.0 (trial)
+# OpenRig Pi v0.9.0 (trial)
 
-The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet (17.7% with the whole ambient preset, 303 us at most). v0.7.0 added WiFi (15.2%, 283 us, no errors on the Pi 4B). v0.8.0 keeps presets on the SD card. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet (17.7% with the whole ambient preset, 303 us at most). v0.7.0 added WiFi (15.2%, 283 us, no errors on the Pi 4B). v0.8.0 keeps presets on the SD card (350 us at most on the Pi 4B). v0.9.0 pairs with the app: the app's Pi button shows the status and does WiFi, updates, "Keep this version", going back and restarting, after a one-time code from the Pi's screen (`remote.h`, `pi_admin.rs`, `pi_menu.rs`). Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
 
 ## What changed
 

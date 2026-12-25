@@ -121,7 +121,7 @@ static void snprintf_status () // what rig.cjs and the update script look at
 {
 	CString s;
 	s.Format("{\"version\":\"%s\",\"trial\":%u,\"staged\":%u,\"load\":0,\"max\":0,\"late\":0,\"underruns\":0,\"dropped\":0,\"blocks\":1,"
-		"\"net\":\"cable\",\"wifi\":\"%s\"}",Version,unsigned(Remote::trial),unsigned(Remote::staged),Net::State());
+		"\"net\":\"cable\",\"wifi\":\"%s\",\"store\":\"test\",\"wifiname\":\"%s\",\"mhz\":700,\"celsius\":41}",Version,unsigned(Remote::trial),unsigned(Remote::staged),Net::State(),Net::wifiName);
 	strcpy(statusJson,(const char *)s);
 }
 static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *net,bool online)
@@ -133,6 +133,7 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 	log->Write("nettest",LogNotice,"WiFi wanted %u, name \"%s\"",unsigned(Net::wifiWanted),Net::wifiName);
 	log->Write("nettest",LogNotice,"listening, DSP load is not real time here");
 	pi_set_celsius(41);
+	Remote::LoadOwners();
 	log->Write("nettest",LogNotice,"presets: %s",Card::state);
 	if(Card::open) new Card::Task;
 	unsigned h=0,write=0;
@@ -148,6 +149,8 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 		asm volatile("dsb ishst\nsev" ::: "memory");
 		while(h-Load(audio.done)>=48) scheduler->Yield();
 		scheduler->Yield();
+		static char shown[7]="";
+		if(strcmp(shown,Remote::Code())) {strcpy(shown,Remote::Code());log->Write("nettest",LogNotice,"code [%s]",shown);}
 		if(Link::connected!=was) {was=Link::connected;log->Write("nettest",LogNotice,was?"app connected":"app gone");}
 		if(n%200==0) snprintf_status();
 		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u, %s, save %u",n,s.slot,s.name,s.nam_ready,Card::state,pi_store_saves());}

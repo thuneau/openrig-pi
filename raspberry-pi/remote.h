@@ -123,12 +123,82 @@ static bool Keep()
 }
 #include "evo.h"
 namespace Remote {
+// Who may command this Pi: the key it was built with, if any, and up to four paired apps, whose
+// public keys are in owners.key on the card. An app pairs by naming the code on the Pi's screen.
+static u8 owners[4][32];
+static unsigned ownerCount=0;
+static char code[7]="";
+static unsigned codeUntil=0;
+static const char ownersFile[]="SD:/owners.key";
+
+static void LoadOwners()
+{
+	FIL file;
+	UINT n=0;
+	if(!Mount() || f_open(&file,ownersFile,FA_READ)!=FR_OK) return;
+	if(f_read(&file,owners,sizeof owners,&n)==FR_OK) ownerCount=n/32;
+	f_close(&file);
+}
+static bool SaveOwners()
+{
+	FIL file;
+	UINT n=0;
+	if(!Mount() || f_open(&file,ownersFile,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK) return false;
+	bool ok=f_write(&file,owners,ownerCount*32,&n)==FR_OK && n==ownerCount*32;
+	return f_close(&file)==FR_OK && ok;
+}
+// The code to show on the screen now, or nothing.
+static const char *Code()
+{
+	if(code[0] && CTimer::Get()->GetUptime()>=codeUntil) code[0]=0;
+	return code;
+}
+static void NewCode()
+{
+	if(Code()[0]) return; // asking again doesn't change the one on the screen
+	CBcmRandomNumberGenerator rng;
+	for(unsigned i=0;i<6;i++) {
+		unsigned n;
+		do n=rng.GetNumber()&15; while(n>9);
+		code[i]='0'+n;
+	}
+	code[6]=0;
+	codeUntil=CTimer::Get()->GetUptime()+120;
+}
+// signature, nonce, 20, the app's public key. The signature covers the code too, which isn't sent.
+// One try per code.
+static bool Pair(const u8 *packet)
+{
+	if(!Code()[0]) return false;
+	u8 signedText[32+1+32+6];
+	memcpy(signedText,packet+64,65);
+	memcpy(signedText+65,code,6);
+	code[0]=0;
+	const u8 *key=packet+97;
+	if(crypto_ed25519_check(packet,key,signedText,sizeof signedText)!=0) return false;
+	for(unsigned i=0;i<ownerCount;i++) if(!memcmp(owners[i],key,32)) return true;
+	if(ownerCount==4) {memmove(owners[0],owners[1],3*32);ownerCount=3;} // the oldest makes room
+	memcpy(owners[ownerCount++],key,32);
+	if(SaveOwners()) return true;
+	ownerCount--;
+	return false;
+}
+static bool FromOwner(const u8 *packet,unsigned size)
+{
+	u8 any=0;
+	for(u8 b:ownerKey) any|=b;
+	if(any && crypto_ed25519_check(packet,ownerKey,packet+64,size-64)==0) return true;
+	for(unsigned i=0;i<ownerCount;i++) if(crypto_ed25519_check(packet,owners[i],packet+64,size-64)==0) return true;
+	return false;
+}
 static bool Apply(const u8 *packet,unsigned size,CString &reply)
 {
 	if(busy || restart || size<97 || size>limit+97 || memcmp(packet+64,challenge,32)) return false;
-	if(crypto_ed25519_check(packet,ownerKey,packet+64,size-64)!=0) return false;
+	if(packet[96]==20 && size==129) {Rotate();return Pair(packet);}
+	if(!FromOwner(packet,size)) return false;
 	Rotate();
 	unsigned op=packet[96];
+	if(op==21) return size==97; // "am I paired?"
 	if((op==15 || op==16) && size==97){
 		busy=true;
 		bool ok=Evo::Command(op,reply);

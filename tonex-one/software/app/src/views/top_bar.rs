@@ -162,6 +162,9 @@ fn desktop_bar(
                             chrome.more_open = true;
                         }
                         // A Raspberry Pi gets its versions another way (`raspberry-pi/README.md`).
+                        if crate::window_pedal::is_pi() {
+                            crate::pi_menu::button(ui);
+                        }
                         if !crate::window_pedal::is_pi() {
                         let fw_btn = if !connected && boot_ready {
                             egui::Button::new(

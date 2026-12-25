@@ -33,6 +33,7 @@ pub struct TonexOneRig {
     tonex: crate::tonex::TonexManager,
     fw_boot: crate::sdp::FirmwareBootState,
     pi: crate::pi_window::PiWindow,
+    pi_menu: crate::pi_menu::PiMenu,
     ui: UiState,
 }
 
@@ -142,6 +143,7 @@ impl RigModule for TonexOneRig {
             tonex: crate::tonex::TonexManager::new(cc.egui_ctx.clone()),
             fw_boot: crate::sdp::FirmwareBootState::new(),
             pi: Default::default(),
+            pi_menu: Default::default(),
             ui: UiState::default(),
         };
         if crate::demo_scenes::active_scene().as_deref() == Some("controller-displays") {
@@ -663,6 +665,7 @@ impl RigModule for TonexOneRig {
             if self.pi.show(ctx, connected, trying) {
                 self.tonex.connect_now();
             }
+            self.pi_menu.show(ctx, connected);
         }
         views::tonex::show_push_setlist_popup(ctx, &self.tonex, &mut out);
         views::tonex::show_cpu_warn_popup(ctx, &mut self.tonex);

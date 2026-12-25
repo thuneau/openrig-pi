@@ -99,7 +99,8 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char Version[] = "0.8.0";
+static const char VersionMark[] = "OpenRigPi4:version:0.9.0"; // the app reads it from the image
+static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
@@ -298,6 +299,11 @@ public:
 			reply.Format("{\"nonce\":\"%s\"}",Remote::challenge);
 			content=reply;*type="application/json";
 		}
+		else if(!strcmp(path,"/pair")){ // show a code on the screen
+			Remote::NewCode();
+			reply="{\"ok\":true}";
+			content=reply;*type="application/json";
+		}
 		else if(!strcmp(path,"/rig")){
 			const char *header;
 			const u8 *packet;
@@ -347,6 +353,7 @@ TShutdownMode CKernel::Run ()
 #else
 	bool online=net->Initialize(FALSE),serving=false;
 #endif
+	Remote::LoadOwners();
 	Net::ReadSettings();
 	Card::Open();
 	// Circle leaves the Pi 4 at its lowest clock (600 MHz) unless asked.
@@ -426,11 +433,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\"}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\"}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state);
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
@@ -446,7 +453,8 @@ TShutdownMode CKernel::Run ()
 			"%s%s\033[K\n"
 			"OpenRig app  %s  %s\033[K\n"
 			"Network: %s   WiFi: %s %s\033[K\n"
-			"Presets: %s\033[K",
+			"Presets: %s\033[K\n"
+			"%s%s\033[K",
 			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
@@ -454,7 +462,8 @@ TShutdownMode CKernel::Run ()
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),Load(audio.between),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
 			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",
-			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state);
+			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state,
+			Remote::Code()[0]?"PAIRING CODE FOR THE APP: ":"",Remote::Code());
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
 	m_Logger.SetNewTarget(logTarget);
