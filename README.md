@@ -7,7 +7,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 ![The app with a full chain of 20 blocks](docs/app.png)
 
 > [!NOTE]
-> This is young software, made and tested by one guitarist on one Raspberry Pi 4B. It works well there. Expect rough edges elsewhere, and please report them under **Issues** here, not to the OpenRig for ToneX One project: they didn't make this version and can't help with it.
+> This is young software, written with AI help and tested by one guitarist on one Raspberry Pi 4B. It works well there. Expect rough edges elsewhere, and please report them under **Issues** here, not to the OpenRig for ToneX One project: they didn't make this version and can't help with it.
 
 ## What it does
 
@@ -91,6 +91,12 @@ How it works inside, and the tests: [raspberry-pi/README.md](raspberry-pi/README
 | `tonex-one/software/`, `core/` | The app |
 
 The pages in `tonex-one/` and `core/` come from OpenRig for ToneX One and describe the pedal.
+
+## Authors
+
+- **[thuneau](https://github.com/thuneau)**: the idea, the direction, all the testing and listening.
+- **Codex** (OpenAI): v0.1 to v0.4.1. The first sound on the Pi, USB audio with the EVO 4, the amps and effects of the first rigs, network control, and trying a new version with a way back, which updates still use.
+- **Claude** (Anthropic): from v0.5 on. The pedal's whole engine, A2-Full captures, the connection to the OpenRig app, WiFi, saving, other interfaces and the lush reverbs.
 
 ## Thanks and licenses
 
