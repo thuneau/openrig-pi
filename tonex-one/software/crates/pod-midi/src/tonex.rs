@@ -9271,7 +9271,7 @@ mod tests {
         legacy.extend_from_slice(&[50; FX_SLOTS]);
         legacy.extend_from_slice(&[48; FX_SLOTS]);
         legacy.push(0xF7);
-        assert_eq!(legacy.len(), 38);
+        assert_eq!(legacy.len(), 8 + 3 * FX_SLOTS);
         match parse_incoming(&legacy) {
             Some(TonexEvent::Meters { in_db7, out_db7, looper, .. }) => {
                 assert_eq!((in_db7, out_db7), (90, 82));
@@ -10515,24 +10515,24 @@ mod master_volume_tests {
         assert_eq!(target, Some(149));
         assert_eq!(extras.env_trig, et_cfg);
 
-        // Meters 0x42 trailing env_trig_cc byte (100 vs 101 bytes)
-        let mut meters_100 = vec![0u8; 100];
+        // Meters 0x42 trailing env_trig_cc byte (as long as the Pi sends it)
+        let mut meters_100 = vec![0u8; 148];
         meters_100[0] = 0xF0;
         meters_100[1] = 0x7D;
         meters_100[2] = 0x4E;
         meters_100[3] = 0x32;
         meters_100[4] = 0x42;
-        meters_100[99] = 0xF7;
+        meters_100[147] = 0xF7;
         assert!(matches!(parse_incoming(&meters_100), Some(TonexEvent::Meters { env_trig_cc: 0, .. })));
 
-        let mut meters_101 = vec![0u8; 101];
+        let mut meters_101 = vec![0u8; 149];
         meters_101[0] = 0xF0;
         meters_101[1] = 0x7D;
         meters_101[2] = 0x4E;
         meters_101[3] = 0x32;
         meters_101[4] = 0x42;
-        meters_101[99] = 73;
-        meters_101[100] = 0xF7;
+        meters_101[147] = 73;
+        meters_101[148] = 0xF7;
         assert!(matches!(parse_incoming(&meters_101), Some(TonexEvent::Meters { env_trig_cc: 73, .. })));
 
         // sanitize() matches fw/env_trig.c exactly (invalid target_kind/blk wrap to 0, param & 3)

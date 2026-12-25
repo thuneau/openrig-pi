@@ -2,12 +2,13 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
-## v0.18.0, 2026-12-25
+## v0.18.1, 2026-12-25
 
 First public version.
 
 - Up to 20 blocks in a chain: two amps, two cabs and 16 effects.
 - Fixed: after switching the Pi off and on, a preset could come back as it was before the last save.
+- Two Showcase presets were so loud that they clipped: Soaring Echo Lead (the Big Pi Fuzz) and Smooth Overdrive Lead.
 
 ## Before
 

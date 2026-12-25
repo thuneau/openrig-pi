@@ -1766,6 +1766,7 @@ impl PresetBank {
         }
         for sl in &mut self.setlists {
             crate::tonex_artists::repair_showcase_delays(&mut sl.slots);
+            crate::tonex_artists::repair_showcase_levels(&mut sl.slots);
             if sl.slots.len() < LEGACY_NUM_SLOTS {
                 sl.slots.resize_with(LEGACY_NUM_SLOTS, TonexPreset::default);
             } else if sl.slots.len() > MAX_NUM_SLOTS {
