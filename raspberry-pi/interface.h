@@ -2,8 +2,8 @@
 // The choice is remembered for each interface in audio.cfg on the card: "vvvv:pppp input outputs
 // reserve" per line: input from 1, outputs as a bit mask of pairs, the reserve in samples (144 if missing). Included by kernel.cpp. Core 0 only.
 namespace Interface {
-struct Seen {const void *device=nullptr;u16 vendor=0,product=0;char name[48]="";u8 *config=nullptr;unsigned length=0;bool audio=false,fullSpeed=false;};
-static Seen seen[4];
+struct Seen {const void *device=nullptr;u16 vendor=0,product=0;char name[48]="";u8 *config=nullptr;unsigned length=0;bool audio=false,midi=false,fullSpeed=false;};
+static Seen seen[6];
 static u16 vendor=0,product=0;          // the one in use
 static char name[48]="";
 static const char *state="none";        // none, playing, driver-mode, unsupported
@@ -17,13 +17,14 @@ static Choice choices[16];
 static unsigned count=0;
 static const char file[]="SD:/audio.cfg";
 
-static bool Interesting(const u8 *c,unsigned n,bool &audio)
+static bool Interesting(const u8 *c,unsigned n,bool &audio,bool &midi)
 {
-	bool any=false;audio=false;
+	bool any=false;audio=midi=false;
 	for(unsigned i=0;i+2<=n && c[i]>=2 && i+c[i]<=n;i+=c[i])
 		if(c[i+1]==4 && c[i]>=9)
 		{
 			if(c[i+5]==1 && c[i+6]==2) any=audio=true;
+			if(c[i+5]==1 && c[i+6]==3) any=midi=true;
 			if(c[i+5]==0xFF) any=true;
 		}
 	return any;
@@ -161,7 +162,7 @@ static void NotPlaying()
 	{
 		// RME: class compliant mode is another product number, without a vendor interface.
 		const char *now=s.audio?"unsupported":"driver-mode";
-		if(name[0] && !s.audio) continue;
+		if(!s.audio && (name[0] || s.midi)) continue; // a MIDI cable is no audio interface
 		strcpy(name,s.name);vendor=s.vendor;product=s.product;state=now;
 	}
 }
@@ -199,11 +200,11 @@ static void Describe(CString &reply)
 extern "C" void usb_device_found(const void *device,unsigned vendor,unsigned product,const char *maker,const char *name,
 				 const void *config,unsigned length,int fullSpeed)
 {
-	bool audio;
-	if(!Interface::Interesting(static_cast<const u8 *>(config),length,audio)) return;
+	bool audio,midi;
+	if(!Interface::Interesting(static_cast<const u8 *>(config),length,audio,midi)) return;
 	for(auto &s:Interface::seen) if(!s.device)
 	{
-		s.device=device;s.vendor=vendor;s.product=product;s.audio=audio;s.fullSpeed=fullSpeed;
+		s.device=device;s.vendor=vendor;s.product=product;s.audio=audio;s.midi=midi;s.fullSpeed=fullSpeed;
 		Interface::Name(s.name,maker,name);
 		if(!s.name[0]) strcpy(s.name,"USB device without a name");
 		s.config=new u8[length];s.length=length;

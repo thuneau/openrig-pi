@@ -125,7 +125,7 @@ pub fn show(ctx: &egui::Context, updater: &mut Updater) -> Option<UpdaterAction>
             }
         });
 
-    let mut win = egui::Window::new("OpenRig Updater - by askit.fun")
+    let mut win = egui::Window::new("Software updates")
         .id(egui::Id::new("openrig_updater_window"))
         .order(egui::Order::Foreground)
         .collapsible(false)

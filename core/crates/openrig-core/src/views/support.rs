@@ -3,7 +3,7 @@
 //! - One-time welcome card for the left sidebar
 //! - Centered Support & About modal with dimmed backdrop, shout-outs wall, and parameterized credits
 
-use crate::meta::{AppMeta, LicenseNotice};
+use crate::meta::{AppMeta, CreditEntry, LicenseNotice};
 use crate::support::{
     self, format_meta, frequency_badge, is_recurring, Shoutout, Support, SUPPORT_HOST, SUPPORT_URL,
 };
@@ -182,6 +182,9 @@ pub fn show_modal_with_licenses(
 ) -> Option<SupportModalAction> {
     if !support.open {
         return None;
+    }
+    if let Some(based_on) = &meta.based_on {
+        return show_about(ctx, meta, based_on, license_notices);
     }
 
     let snap = support.wall_snapshot();
@@ -433,74 +436,7 @@ pub fn show_modal_with_licenses(
                             .size(12.5)
                             .color(theme::TEXT),
                     );
-                    for entry in &meta.credits {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            ui.label(RichText::new("•").size(11.5).color(theme::MUTED));
-                            ui.hyperlink_to(
-                                RichText::new(&entry.name)
-                                    .strong()
-                                    .size(11.5)
-                                    .color(LINK_COLOR),
-                                &entry.url,
-                            )
-                            .on_hover_text(&entry.url);
-                            ui.label(
-                                RichText::new(format!("— {}", entry.description))
-                                    .size(11.5)
-                                    .color(BODY_TEXT),
-                            );
-                        });
-                    }
-                    if !meta.credits_footer.is_empty() {
-                        ui.label(
-                            RichText::new(&meta.credits_footer)
-                                .size(10.5)
-                                .color(theme::MUTED),
-                        );
-                    }
-                    if !license_notices.is_empty() {
-                        ui.add_space(2.0);
-                        egui::CollapsingHeader::new(
-                            RichText::new("License Notices")
-                                .size(11.0)
-                                .strong()
-                                .color(LINK_COLOR),
-                        )
-                        .id_salt("openrig_mit_license_notices")
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("openrig_mit_license_scroll")
-                                .max_height(150.0)
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    for (idx, lic) in license_notices.iter().enumerate() {
-                                        if idx > 0 {
-                                            ui.add_space(6.0);
-                                            paint_subtle_divider(ui);
-                                            ui.add_space(4.0);
-                                        }
-                                        ui.label(
-                                            RichText::new(&lic.title)
-                                                .strong()
-                                                .size(11.0)
-                                                .color(theme::TEXT),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&lic.text)
-                                                    .monospace()
-                                                    .size(9.8)
-                                                    .color(theme::MUTED),
-                                            )
-                                            .wrap(),
-                                        );
-                                    }
-                                });
-                        });
-                    }
+                    credits_and_licenses(ui, meta, license_notices, 150.0);
                 });
 
             ui.horizontal(|ui| {
@@ -523,6 +459,105 @@ pub fn show_modal_with_licenses(
     } else {
         None
     }
+}
+
+/// Upstream projects, the footer line and the license texts: for both kinds of About window.
+fn credits_and_licenses(ui: &mut egui::Ui, meta: &AppMeta, license_notices: &[LicenseNotice], license_h: f32) {
+    for entry in &meta.credits {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.label(RichText::new("•").size(11.5).color(theme::MUTED));
+            ui.hyperlink_to(
+                RichText::new(&entry.name)
+                    .strong()
+                    .size(11.5)
+                    .color(LINK_COLOR),
+                &entry.url,
+            )
+            .on_hover_text(&entry.url);
+            ui.label(
+                RichText::new(format!("— {}", entry.description))
+                    .size(11.5)
+                    .color(BODY_TEXT),
+            );
+        });
+    }
+    if !meta.credits_footer.is_empty() {
+        ui.label(
+            RichText::new(&meta.credits_footer)
+                .size(10.5)
+                .color(theme::MUTED),
+        );
+    }
+    if !license_notices.is_empty() {
+        ui.add_space(2.0);
+        egui::CollapsingHeader::new(
+            RichText::new("License Notices")
+                .size(11.0)
+                .strong()
+                .color(LINK_COLOR),
+        )
+        .id_salt("openrig_mit_license_notices")
+        .default_open(false)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("openrig_mit_license_scroll")
+                .max_height(license_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (idx, lic) in license_notices.iter().enumerate() {
+                        if idx > 0 {
+                            ui.add_space(6.0);
+                            paint_subtle_divider(ui);
+                            ui.add_space(4.0);
+                        }
+                        ui.label(
+                            RichText::new(&lic.title)
+                                .strong()
+                                .size(11.0)
+                                .color(theme::TEXT),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&lic.text)
+                                    .monospace()
+                                    .size(9.8)
+                                    .color(theme::MUTED),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+        });
+    }
+}
+
+/// The About window of an app of its own that is based on OpenRig ([`AppMeta::based_on`]).
+fn show_about(ctx: &egui::Context, meta: &AppMeta, based_on: &CreditEntry, license_notices: &[LicenseNotice]) -> Option<SupportModalAction> {
+    let mut open = true;
+    egui::Window::new(format!("About {}", meta.product_name))
+        .id(egui::Id::new("about_based_on_openrig"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.spacing_mut().item_spacing.y = 7.0;
+            ui.label(RichText::new(format!("{} {}", meta.product_name, meta.version_tag())).strong().size(15.0).color(theme::TEXT));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new("Based on").size(12.5).color(BODY_TEXT));
+                ui.hyperlink_to(RichText::new(&based_on.name).strong().size(12.5).color(LINK_COLOR), &based_on.url).on_hover_text(&based_on.url);
+                ui.label(RichText::new(&based_on.description).size(12.5).color(BODY_TEXT));
+            });
+            paint_subtle_divider(ui);
+            credits_and_licenses(ui, meta, license_notices, 220.0);
+        });
+    let close = !open || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    close.then_some(SupportModalAction::Close)
 }
 
 fn paint_subtle_divider(ui: &mut egui::Ui) {

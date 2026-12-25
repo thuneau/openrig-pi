@@ -594,7 +594,7 @@ pub fn entries_for_widgets() -> Vec<CatalogEntry> {
                 StageMonitorKind::Tempo => "BPM Tap Tempo Subdivision",
                 StageMonitorKind::Clock => "Local Time Clock Battery",
                 StageMonitorKind::Cpu => "DSP CPU Load Meter",
-                StageMonitorKind::CpuTemp => "Pedal MCU Die Temperature C F",
+                StageMonitorKind::CpuTemp => "Pi MCU Die Temperature C F",
             };
             CatalogEntry {
                 id: StageControlId::Monitor(kind),
@@ -1808,7 +1808,7 @@ fn draw_monitor(
                         }
                     }
                 });
-                resp.on_hover_text("Pedal MCU silicon die temperature. The chassis can be cooler. Click to switch units.");
+                resp.on_hover_text("Pi MCU silicon die temperature. The chassis can be cooler. Click to switch units.");
             }
             if let Some(c) = tonex.temp_c.filter(|_| tonex.is_connected()) {
                 color = status::die_temp_color(c, color);
@@ -1908,7 +1908,9 @@ fn map_control(resp: &egui::Response, target: Target, label: &str, out: &mut Vec
     midi_menu::attach_with_published(resp, target, out, |ui, out| {
         if let Some((block, pidx)) = knob {
             knob_menu::menu_section(ui, block, pidx, label, out);
-            ui.separator();
+            if !crate::window_pedal::is_pi() {
+                ui.separator();
+            }
         }
     });
 }
@@ -2083,7 +2085,7 @@ fn show_default_knobs(
             map_control(&r.1, Target::TonexParam { cc: cc_kind.cc() }, cc_kind.label(), out);
         }
         if follows {
-            r.1.on_hover_text("Volume follows the pedal's Main knob (Output card in the editor)");
+            r.1.on_hover_text("Volume follows the Pi's Main knob (Output card in the editor)");
         } else if let Some(v) = r.0 {
             out.push(Intent::Tonex(TonexIntent::SetCc { cc: cc_kind.cc(), value: v }));
         }
@@ -2112,7 +2114,7 @@ fn show_default_knobs(
                         })
                         .response
                         .on_hover_text(
-                            "Bass, Mid and Treble turn the EQ block in the signal flow (as the pedal's knobs do), not the NAM capture",
+                            "Bass, Mid and Treble turn the EQ block in the signal flow (as the Pi's knobs do), not the NAM capture",
                         );
                     }
                     ui.horizontal(|ui| {
@@ -3029,7 +3031,7 @@ fn footswitch_bar(
                 let side = (split(3.0) * 1.05).min((full - 2.0 * gap) * 0.36);
                 let mid = (full - 2.0 * (side + gap)).max(40.0);
                 let prev = neighbour_slot(tonex, false);
-                let prev_cap = if m.compact { "◀ PREV" } else { "◀  PREVIOUS   ·   ALT + HOLD" };
+                let prev_cap = if m.compact || crate::window_pedal::is_pi() { "◀ PREV" } else { "◀  PREVIOUS   ·   ALT + HOLD" };
                 let resp = slot_btn(ui, side, prev_cap, prev, false).on_hover_text("Left / Page Up");
                 if resp.clicked() {
                     if let Some(s) = prev {
@@ -3039,7 +3041,7 @@ fn footswitch_bar(
                 map_step_button(&resp, false, out);
                 let title = if !opts.show_value { "" } else if tonex.bypass { "Bypassed" } else { "Rig active" };
                 let lit = tonex.bypass.then_some(theme::WARN);
-                let mid_cap = if !opts.show_label { "" } else if m.compact { "BYPASS" } else { "TAP: BYPASS" };
+                let mid_cap = if !opts.show_label { "" } else if m.compact || crate::window_pedal::is_pi() { "BYPASS" } else { "TAP: BYPASS" };
                 let resp = big_button(ui, mid, nav_h, mid_cap, None, title, lit, true, opts)
                     .on_hover_text("Space / B");
                 map_control(&resp, Target::TonexBypass, "", out);
@@ -3047,7 +3049,7 @@ fn footswitch_bar(
                     out.push(Intent::Tonex(TonexIntent::ToggleBypass));
                 }
                 let next = neighbour_slot(tonex, true);
-                let next_cap = if m.compact { "NEXT ▶" } else { "NEXT  ▶   ·   HOLD" };
+                let next_cap = if m.compact || crate::window_pedal::is_pi() { "NEXT ▶" } else { "NEXT  ▶   ·   HOLD" };
                 let resp = slot_btn(ui, side, next_cap, next, false).on_hover_text("Right / Page Down");
                 if resp.clicked() {
                     if let Some(s) = next {

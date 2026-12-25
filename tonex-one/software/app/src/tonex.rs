@@ -1774,7 +1774,7 @@ impl PresetBank {
 }
 
 /// How the status line starts while the pedal switches its USB audio device (and reconnects).
-const USB_SWITCH_STATUS: &str = "Switching the pedal to";
+const USB_SWITCH_STATUS: &str = "Switching the Pi to";
 
 /// A file picked in a dialog a [`TonexIntent`] asked for (`PickCaptureFile`, `ExportPreset`…),
 /// with what to do with it. The answer comes in a later intent, as on Android the picker answers
@@ -2136,11 +2136,11 @@ enum PullFailure {
 impl PullFailure {
     fn message(self) -> String {
         let cause = match self {
-            PullFailure::LinkLost => "the USB connection to the pedal was interrupted".to_string(),
-            PullFailure::NoAnswer(slot) => format!("the pedal didn't answer for slot {}", slot + 1),
+            PullFailure::LinkLost => "the USB connection to the Pi was interrupted".to_string(),
+            PullFailure::NoAnswer(slot) => format!("the Pi didn't answer for slot {}", slot + 1),
             PullFailure::WorkerDied => "the import stopped unexpectedly".to_string(),
         };
-        format!("Import from the pedal stopped: {cause}. Nothing was changed; your setlists are as they were. Try again once the pedal is connected.")
+        format!("Import from the Pi stopped: {cause}. Nothing was changed; your setlists are as they were. Try again once the Pi is connected.")
     }
 }
 
@@ -2773,6 +2773,11 @@ pub struct TonexManager {
     pub show_knob_drawer: bool,
     /// Pending long-IR question (see [`IrPrompt`]).
     pub ir_prompt: Option<IrPrompt>,
+    /// The MIDI controllers on the Pi's USB ports ("" = none), and what they sent since last taken.
+    pi_controller: String,
+    pi_controller_sent: Vec<pod_midi::Message>,
+    /// The Pi was told that a control is being learned, and when.
+    pi_learning: Option<Instant>,
     /// Live custom IR paths/names on the active slot (kept separate from `presets()` until Save).
     pub live_cab_ir: [Option<String>; 2],
     pub live_cab_ir_name: [String; 2],
@@ -3189,6 +3194,9 @@ impl TonexManager {
             global_knobs: bank.global_knobs,
             show_knob_drawer: false,
             ir_prompt: None,
+            pi_controller: String::new(),
+            pi_controller_sent: Vec::new(),
+            pi_learning: None,
             live_cab_ir: [None, None],
             live_cab_ir_name: [String::new(), String::new()],
             live_cab1_ir_long: false,
@@ -3558,7 +3566,7 @@ impl TonexManager {
                 let _ = dev.request_slot_state(slot);
             }
             self.status = Some(format!(
-                "Switched to \"{}\" (active on pedal)",
+                "Switched to \"{}\" (active on the Pi)",
                 self.setlists[self.active_setlist].name
             ));
         } else {
@@ -3571,7 +3579,7 @@ impl TonexManager {
             self.baseline = Some(base);
             if self.device.is_some() {
                 self.status = Some(format!(
-                    "Browsing \"{}\" - click \"Push to Pedal\" to load onto {pedal}",
+                    "Browsing \"{}\" - click \"Push to Pi\" to load onto {pedal}",
                     self.setlists[self.active_setlist].name
                 ));
             }
@@ -4759,13 +4767,13 @@ impl TonexManager {
         }
         let snapshot = collect_auto_push_snapshot(&self.setlists[target_idx].slots);
         if self.device.is_none() {
-            return Err("Auto-push skipped: pedal is not connected.");
+            return Err("Auto-push skipped: Pi is not connected.");
         }
         // Snapshot capabilities and already_hw BEFORE self.device.take() because slot_count()
         // reads connected-pedal state.
         let caps = self.build_auto_push_caps();
         let Some(dev) = self.device.take() else {
-            return Err("Auto-push skipped: pedal is not connected.");
+            return Err("Auto-push skipped: Pi is not connected.");
         };
         self.pedal_stored = vec![None; MAX_NUM_SLOTS];
         self.auto_push_job = Some(AutoPushJob::start(
@@ -4874,6 +4882,27 @@ impl TonexManager {
         }
     }
 
+    /// The MIDI controllers on the Pi's own USB ports, by name.
+    pub fn pi_controller(&self) -> Option<&str> {
+        (self.device.is_some() && !self.pi_controller.is_empty()).then_some(self.pi_controller.as_str())
+    }
+
+    pub fn take_pi_controller_sent(&mut self) -> Vec<pod_midi::Message> {
+        std::mem::take(&mut self.pi_controller_sent)
+    }
+
+    /// Keeps the Pi informed while a control is being learned, so that what is pressed then runs nothing.
+    pub fn set_pi_learning(&mut self, on: bool) {
+        let due = self.pi_learning.is_none_or(|t| t.elapsed() > Duration::from_secs(10));
+        if on == self.pi_learning.is_some() && !(on && due) {
+            return;
+        }
+        if let Some(dev) = self.device.as_mut() {
+            let _ = dev.set_pi_learning(on);
+        }
+        self.pi_learning = on.then(Instant::now);
+    }
+
     pub fn is_connected(&self) -> bool {
         self.device.is_some()
             || self.backup_running()
@@ -4959,7 +4988,7 @@ impl TonexManager {
         }
         if self.ble_switch_blocked() {
             self.status = Some(
-                "Wait for the current firmware or pedal transfer to finish before switching transport."
+                "Wait for the current firmware or Pi transfer to finish before switching transport."
                     .to_string(),
             );
             return;
@@ -4973,8 +5002,8 @@ impl TonexManager {
             self.handle_disconnect();
         }
         self.status = Some(match &self.ble_pedal_port {
-            Some((_, name)) => format!("Connecting to pedal over Bluetooth MIDI: {name}..."),
-            None => "Switched pedal transport back to USB-C.".to_string(),
+            Some((_, name)) => format!("Connecting to the Pi over Bluetooth MIDI: {name}..."),
+            None => "Switched Pi transport back to USB-C.".to_string(),
         });
         self.last_probe = Instant::now() - Duration::from_secs(5);
         self.try_connect();
@@ -5209,7 +5238,7 @@ impl TonexManager {
                 if !self.probe_stuck_reported && self.last_probe.elapsed() >= Duration::from_secs(10) {
                     self.probe_stuck_reported = true;
                     self.error = Some(
-                        "Windows' MIDI driver stopped answering, so OpenRig can't reach the pedal. Restart OpenRig (unplug and replug the pedal if that doesn't help)."
+                        "Windows' MIDI driver stopped answering, so OpenRig can't reach the Pi. Restart OpenRig (unplug and replug the Pi if that doesn't help)."
                             .into(),
                     );
                 }
@@ -5279,7 +5308,7 @@ impl TonexManager {
             if maj == 2 && pat == 0 {
                 format!("v{maj}.{min}")
             } else if self.board_build > 0 {
-                format!("v{maj}.{min}.{pat}-pedal.{}", self.board_build)
+                format!("v{maj}.{min}.{pat}-Pi.{}", self.board_build)
             } else {
                 format!("v{maj}.{min}.{pat}")
             }
@@ -5337,7 +5366,7 @@ impl TonexManager {
 
     /// Where a push ends up on a device that saves.
     fn saved_note(&self) -> &'static str {
-        if self.board == Some(tonex::Board::Pi) { " (saved on the Pi)" } else { " (saved to pedal flash)" }
+        if self.board == Some(tonex::Board::Pi) { " (saved on the Pi)" } else { " (saved to the Pi flash)" }
     }
 
     /// Where an edit lives while OpenRig runs from RAM, for status lines.
@@ -5384,7 +5413,7 @@ impl TonexManager {
         };
         if !self.supports_flash_backup() {
             return Err(format!(
-                "Pedal is running {label}. Click Step 1 ('Reload {} in RAM') first.",
+                "Pi is running {label}. Click Step 1 ('Reload {} in RAM') first.",
                 image.version
             ));
         }
@@ -5433,7 +5462,7 @@ impl TonexManager {
         }
         if self.device.as_ref().is_some_and(TonexMidi::is_stalled) {
             self.handle_disconnect();
-            let msg = "USB MIDI connection was interrupted before writing flash (nothing on the pedal was modified). Replug USB-C or reopen OpenRig and try again.".to_string();
+            let msg = "USB MIDI connection was interrupted before writing flash (nothing on the Pi was modified). Replug USB-C or reopen OpenRig and try again.".to_string();
             self.flash_op_job = Some(crate::flash_ops::FlashOpJob::failed(kind, msg.clone()));
             return Err(msg);
         }
@@ -5478,7 +5507,7 @@ impl TonexManager {
         }
         if self.device.as_ref().is_some_and(TonexMidi::is_stalled) {
             self.handle_disconnect();
-            let msg = "USB MIDI connection was interrupted before writing flash (nothing on the pedal was modified). Replug USB-C or reopen OpenRig and try again.".to_string();
+            let msg = "USB MIDI connection was interrupted before writing flash (nothing on the Pi was modified). Replug USB-C or reopen OpenRig and try again.".to_string();
             self.flash_op_job = Some(crate::flash_ops::FlashOpJob::failed(kind, msg.clone()));
             return Err(msg);
         }
@@ -5807,11 +5836,11 @@ impl TonexManager {
                     self.looper_modes = modes;
                 }
                 TonexEvent::MidiMapSaved(tonex::MidiMapSave::Saved) => {
-                    self.status = Some("MIDI mappings saved on the pedal".into());
+                    self.status = Some("MIDI mappings saved on the Pi".into());
                 }
                 TonexEvent::MidiMapEntry { index, count, entry } => self.on_pedal_map_entry(index, count, entry),
                 TonexEvent::MidiMapSaved(tonex::MidiMapSave::Failed) => {
-                    self.error = Some("Couldn't save the MIDI mappings on the pedal's flash. They still work until it's unplugged; saving a preset saves them too.".into());
+                    self.error = Some("Couldn't save the MIDI mappings on the Pi's flash. They still work until it's unplugged; saving a preset saves them too.".into());
                 }
                 TonexEvent::FxState(fx) => self.apply_fx_state(fx),
                 TonexEvent::AutosaveState(a) => self.on_autosave_state(a),
@@ -5826,14 +5855,16 @@ impl TonexManager {
                     });
                 }
                 TonexEvent::PiFullStored(_) => {}
+                TonexEvent::PiController(name) => self.pi_controller = name,
+                TonexEvent::PiControllerSent(m) => self.pi_controller_sent.push(m),
                 TonexEvent::BoardCheck { confirmed } => {
                     self.board_confirmed = Some(confirmed);
                     if !confirmed {
                         let pedal = self.board.unwrap_or_default().usb_name();
                         self.error = Some(format!(
-                            "This firmware is for the {pedal}, and this pedal isn't one: its audio chip didn't answer. \
-                             It stays silent and writes nothing. Unplug the pedal (or use Back to the installed \
-                             firmware), then pick the right pedal in loader mode."
+                            "This firmware is for the {pedal}, and this Pi isn't one: its audio chip didn't answer. \
+                             It stays silent and writes nothing. Unplug the Pi (or use Back to the installed \
+                             firmware), then pick the right Pi in loader mode."
                         ));
                     }
                 }
@@ -6006,7 +6037,7 @@ impl TonexManager {
                         }
                         self.error = None;
                     } else {
-                        self.error = Some(format!("ToneX rejected capture commit for slot {}", slot + 1));
+                        self.error = Some(format!("The Pi refused capture commit for slot {}", slot + 1));
                     }
                 }
                 TonexEvent::IrCommitAck { slot, unit, ok } => {
@@ -6023,7 +6054,7 @@ impl TonexManager {
                         }
                         self.error = None;
                     } else {
-                        self.error = Some(format!("ToneX rejected Cab IR commit for slot {} CAB {}", slot + 1, unit + 1));
+                        self.error = Some(format!("The Pi refused Cab IR commit for slot {} CAB {}", slot + 1, unit + 1));
                     }
                 }
                 TonexEvent::SaveAck { slot, ok } => self.apply_save_ack(slot, ok),
@@ -6033,7 +6064,7 @@ impl TonexManager {
                         self.set_slot_loaded(s as usize, true);
                     } else {
                         self.error = Some(format!(
-                            "ToneX rejected cloning into slot {} (preset pool may be full)",
+                            "The Pi refused cloning into slot {} (preset pool may be full)",
                             slot as usize + 1
                         ));
                     }
@@ -6047,11 +6078,11 @@ impl TonexManager {
                         2 => {
                             self.set_slot_loaded(slot as usize, false);
                             self.status = Some(format!(
-                                "Cleared slot {n} on the pedal until it's powered off: the firmware is running from RAM (Step 1), which never writes the pedal"
+                                "Cleared slot {n} on the Pi until it's powered off: the firmware is running from RAM (Step 1), which never writes the Pi"
                             ))
                         }
-                        3 => self.error = Some(format!("Slot {n} is empty now, but saving that on the pedal failed: try Clear Preset again")),
-                        _ => self.error = Some(format!("The pedal kept slot {n}: slot 1 and the only preset can't be cleared")),
+                        3 => self.error = Some(format!("Slot {n} is empty now, but saving that on the Pi failed: try Clear Preset again")),
+                        _ => self.error = Some(format!("The Pi kept slot {n}: slot 1 and the only preset can't be cleared")),
                     }
                 }
                 TonexEvent::HelloReply(hello) => {
@@ -6127,7 +6158,7 @@ impl TonexManager {
                 TonexEvent::TypeSwitched { block, model, status } => self.on_type_switched(block, model, status),
                 TonexEvent::TypeMem { slot, part, more, records } => self.on_type_mem(slot, part, more, records),
                 TonexEvent::TypeMemAck { ok: false, .. } => {
-                    self.error = Some("The pedal refused part of a preset's per-type settings (firmware too old?)".into());
+                    self.error = Some("The Pi refused part of a preset's per-type settings (firmware too old?)".into());
                 }
                 TonexEvent::TypeMemAck { .. } => {}
                 TonexEvent::UsbAudio(r) => {
@@ -6333,7 +6364,7 @@ impl TonexManager {
                         let _ = dev.request_slot_state(new_slot);
                     }
                     let name = &self.setlists[self.active_setlist].name;
-                    self.status = Some(format!("Connected - loaded live pedal state (\"{name}\")"));
+                    self.status = Some(format!("Connected - loaded live Pi state (\"{name}\")"));
                 }
             }
             if t.booted_from_flash == Some(false) && self.status.is_none() {
@@ -6346,7 +6377,7 @@ impl TonexManager {
                         self.fw_version_label().unwrap_or_default()
                     )
                 } else {
-                    "Connected (RAM boot) - live pedal state read; use \"Push to Pedal\" to upload setlist".into()
+                    "Connected (RAM boot) - live Pi state read; use \"Push to Pi\" to upload setlist".into()
                 });
             }
         }
@@ -6482,14 +6513,14 @@ impl TonexManager {
                             .collect();
                         let n = names.len();
                         self.status = Some(format!(
-                            "Took in {} saved on the pedal: {}",
+                            "Took in {} saved on the Pi: {}",
                             if n == 1 { "1 preset".to_string() } else { format!("{n} presets") },
                             names.join(", ")
                         ));
                     }
                     Err(e) => {
                         self.bank_writer.record_error(e.clone());
-                        self.error = Some(format!("Could not save imported pedal preset(s): {e}"));
+                        self.error = Some(format!("Could not save imported Pi preset(s): {e}"));
                     }
                 }
                 self.autosave_taken.clear();
@@ -6561,11 +6592,11 @@ impl TonexManager {
     /// Why an import from the pedal can't start right now, if it can't.
     fn pull_blocked(&self) -> Option<&'static str> {
         if self.pedal_pull.is_some() || self.pedal_pull_job.is_some() {
-            Some("An import from the pedal is already running.")
+            Some("An import from the Pi is already running.")
         } else if self.backup_running() || self.flash_op_running() {
-            Some("Wait until the firmware backup or install has finished, then import from the pedal.")
+            Some("Wait until the firmware backup or install has finished, then import from the Pi.")
         } else if self.device.is_none() {
-            Some("Connect the pedal to import its presets.")
+            Some("Connect the Pi to import its presets.")
         } else {
             None
         }
@@ -8128,7 +8159,7 @@ impl TonexManager {
     /// a failed clone.
     fn clone_on_pedal(&mut self, src: u8, dst: u8) -> Result<(), String> {
         let Some(dev) = self.device.as_mut() else {
-            return Err("No ToneX pedal connected".into());
+            return Err("No Pi connected".into());
         };
         if let Err(e) = dev.clone_slot(src, dst) {
             return Err(format!("Failed to send clone command ({} -> {}): {e}", src + 1, dst + 1));
@@ -8152,7 +8183,7 @@ impl TonexManager {
                 Ok(())
             }
             Some(false) => Err(format!(
-                "ToneX rejected cloning slot {} to slot {} (preset pool may be full)",
+                "The Pi refused cloning slot {} to slot {} (preset pool may be full)",
                 src + 1,
                 dst + 1
             )),
@@ -8168,7 +8199,7 @@ impl TonexManager {
     /// `ClearAck`. Marks the slot unloaded only on status `0` or `2` (cleared).
     fn clear_scratch_on_pedal(&mut self, slot: u8) -> Result<(), String> {
         let Some(dev) = self.device.as_mut() else {
-            return Err("No ToneX pedal connected".into());
+            return Err("No Pi connected".into());
         };
         if let Err(e) = dev.clear_slot(slot) {
             return Err(format!("Failed to clear scratch slot {}: {e}", slot as usize + 1));
@@ -8194,15 +8225,15 @@ impl TonexManager {
             Some(2) => {
                 self.set_slot_loaded(slot as usize, false);
                 self.status = Some(format!(
-                    "Cleared slot {n} on the pedal until it's powered off: the firmware is running from RAM (Step 1), which never writes the pedal"
+                    "Cleared slot {n} on the Pi until it's powered off: the firmware is running from RAM (Step 1), which never writes the Pi"
                 ));
                 Ok(())
             }
             Some(3) => Err(format!(
-                "Swap finished, but saving the cleared scratch slot {n} on the pedal failed"
+                "Swap finished, but saving the cleared scratch slot {n} on the Pi failed"
             )),
             Some(_) => Err(format!(
-                "Swap finished, but the pedal kept scratch slot {n}"
+                "Swap finished, but the Pi kept scratch slot {n}"
             )),
             None => Err(format!(
                 "Swap finished, but timed out waiting to clear scratch slot {n}"
@@ -8274,7 +8305,7 @@ impl TonexManager {
             self.status = Some(format!("Cleared {title}: slot {} is empty, the footswitch skips it", slot + 1));
         } else if on_pedal {
             self.status = Some(format!(
-                "Cleared {title} in OpenRig. The pedal's firmware is older than v1.3.49, so slot {} stays on the pedal until you put another preset there; update the firmware to clear it there too",
+                "Cleared {title} in OpenRig. The Pi's firmware is older than v1.3.49, so slot {} stays on the Pi until you put another preset there; update the firmware to clear it there too",
                 slot + 1
             ));
         } else {
@@ -8996,7 +9027,7 @@ impl TonexManager {
                 if !loaded_hw && self.device.is_some() {
                     if !self.slot_occupancy_confirmed(slot as usize) {
                         self.status = Some(format!(
-                            "Still reading pedal preset slots - wait a moment before selecting slot {}",
+                            "Still reading Pi preset slots - wait a moment before selecting slot {}",
                             slot + 1
                         ));
                         return;
@@ -9237,7 +9268,7 @@ impl TonexManager {
                         self.baseline = Some(snap);
                     }
                     self.status = Some(format!(
-                        "Saved slot {} in \"{}\" (click Push to Pedal to send to {pedal})",
+                        "Saved slot {} in \"{}\" (click Push to Pi to send to {pedal})",
                         slot + 1,
                         self.setlists[self.active_setlist].name
                     ));
@@ -9249,7 +9280,7 @@ impl TonexManager {
                         self.baseline = Some(snap);
                     }
                     self.status = Some(format!(
-                        "Saved slot {} on PC (connected firmware supports only {} slots; update to v1.4.0+ to save to pedal)",
+                        "Saved slot {} on PC (connected firmware supports only {} slots; update to v1.4.0+ to save to the Pi)",
                         slot + 1,
                         max_slots
                     ));
@@ -9306,12 +9337,12 @@ impl TonexManager {
                 if self.is_connected() {
                     self.pull_prompt = Some(PullPrompt::Slot(self.clamp_slot(slot)));
                 } else {
-                    self.error = Some(format!("Connect {pedal} to pull a preset from the pedal."));
+                    self.error = Some(format!("Connect {pedal} to pull a preset from the Pi."));
                 }
             }
             TonexIntent::AskPullAllFromPedal => {
                 if !self.is_connected() {
-                    self.error = Some(format!("Connect {pedal} to import presets from the pedal."));
+                    self.error = Some(format!("Connect {pedal} to import presets from the Pi."));
                 } else if self.is_fresh_bank && self.setlists.len() == 1 {
                     self.start_pull_all_from_pedal(false);
                 } else {
@@ -9342,7 +9373,7 @@ impl TonexManager {
                 if self.is_connected() {
                     self.start_pull_all_from_pedal(false);
                 } else {
-                    self.error = Some(format!("Connect {pedal} to import presets from the pedal."));
+                    self.error = Some(format!("Connect {pedal} to import presets from the Pi."));
                 }
             }
             TonexIntent::PullAllFromPedalOverwrite => {
@@ -9350,7 +9381,7 @@ impl TonexManager {
                 if self.is_connected() {
                     self.start_pull_all_from_pedal(true);
                 } else {
-                    self.error = Some(format!("Connect {pedal} to import presets from the pedal."));
+                    self.error = Some(format!("Connect {pedal} to import presets from the Pi."));
                 }
             }
             TonexIntent::DismissFreshPedalPrompt => {
@@ -9433,7 +9464,7 @@ impl TonexManager {
                     a.enabled = on;
                 }
                 self.status = Some(if on {
-                    "Auto-save on: edits made on the pedal are saved once you stop playing".into()
+                    "Auto-save on: edits made on the Pi are saved once you stop playing".into()
                 } else {
                     "Auto-save off".into()
                 });
@@ -9537,7 +9568,7 @@ impl TonexManager {
                         || !self.slot_occupancy_confirmed(dst as usize)
                     {
                         self.error = Some(
-                            "Wait for pedal slot discovery to finish before duplicating high slots".into(),
+                            "Wait for Pi slot discovery to finish before duplicating high slots".into(),
                         );
                         return;
                     }
@@ -9604,7 +9635,7 @@ impl TonexManager {
                         || !self.slot_occupancy_confirmed(b as usize)
                     {
                         self.error = Some(
-                            "Wait for pedal slot discovery to finish before swapping high slots".into(),
+                            "Wait for Pi slot discovery to finish before swapping high slots".into(),
                         );
                         return;
                     }
@@ -9626,7 +9657,7 @@ impl TonexManager {
                                 && self.slot_occupancy_confirmed(t as usize)
                         }) else {
                             self.error = Some(
-                                "Cannot swap hardware-only presets: no confirmed free scratch slot available on pedal".into(),
+                                "Cannot swap hardware-only presets: no confirmed free scratch slot available on the Pi".into(),
                             );
                             return;
                         };
@@ -10641,7 +10672,7 @@ impl TonexManager {
                             Err(e) => self.error = Some(format!("MIDI error: {e}")),
                         }
                     } else {
-                        self.status = Some("Beat 1 requires a connected pedal on firmware v1.4.7+".into());
+                        self.status = Some("Beat 1 requires a Pi on version v1.4.7+".into());
                     }
                 }
             }
@@ -12005,7 +12036,7 @@ impl TonexManager {
         if let Some(limit) = pod_midi::tonex::fx_category_limit(cat_block) {
             if cur_eff != cat_block && self.count_category(cat_block, block, None) >= limit {
                 let (name, extra) = match cat_block {
-                    FX_DELAY => ("delays", " While both are on they share the pedal's delay line, so each goes up to 217 ms (one delay alone: 435 ms)."),
+                    FX_DELAY => ("delays", " While both are on they share the Pi's delay line, so each goes up to 217 ms (one delay alone: 435 ms)."),
                     FX_REVERB => ("reverbs", ""),
                     FX_PITCH => ("pitch / octave effects", ""),
                     _ => ("Mod 1 effects (chorus, flanger, vibrato)", ""),
@@ -12013,7 +12044,7 @@ impl TonexManager {
                 return Some((
                     format!("This preset already has {limit} {name}"),
                     format!(
-                        "The pedal has memory for {limit} {name} per preset, and this one already uses both.{extra}\n\n\
+                        "The Pi has memory for {limit} {name} per preset, and this one already uses both.{extra}\n\n\
                          To add another here, first change one of the others to a different effect."
                     ),
                 ));
@@ -12024,7 +12055,7 @@ impl TonexManager {
             if !here_rotary && self.count_category(FX_MOD2, block, Some(sub_model)) >= pod_midi::tonex::ROTARY_LIMIT {
                 return Some((
                     "This preset already has 2 rotary speakers".into(),
-                    "The pedal has memory for 2 Rotary Speakers per preset (other Mod 2 effects have no limit).\n\n\
+                    "The Pi has memory for 2 Rotary Speakers per preset (other Mod 2 effects have no limit).\n\n\
                      To add another here, first change one of the others to a different Mod 2 effect."
                         .into(),
                 ));
@@ -12179,7 +12210,7 @@ impl TonexManager {
                         self.switch_setlist(new_idx);
                         self.error = None;
                         self.status = Some(format!(
-                            "Imported setlist \"{name}\" ({n} asset(s) unpacked) - click \"Push to Pedal\" to load onto {pedal}"
+                            "Imported setlist \"{name}\" ({n} asset(s) unpacked) - click \"Push to Pi\" to load onto {pedal}"
                         ));
                     }
                     Ok(_) => self.error = Some("That file is not a Setlist bundle (try Import Preset or Import Full Backup).".into()),
@@ -12268,7 +12299,7 @@ impl TonexManager {
                         self.save_bank();
                         self.error = None;
                         self.status = Some(format!(
-                            "Restored full backup ({} setlist(s), {n} asset(s) unpacked) — click \"Push to Pedal\" to sync",
+                            "Restored full backup ({} setlist(s), {n} asset(s) unpacked) — click \"Push to Pi\" to sync",
                             self.setlists.len()
                         ));
                     }
@@ -12357,7 +12388,7 @@ impl TonexManager {
                 }
                 if let Some(sr) = extracted.sample_rate.filter(|sr| (sr - 48_000.0).abs() > 0.5) {
                     // The pedal runs NAM at 48 kHz: a capture trained at another rate plays shifted in tone.
-                    meta_parts.push(format!("Trained at {:.1} kHz, pedal runs 48 kHz", sr / 1000.0));
+                    meta_parts.push(format!("Trained at {:.1} kHz, Pi runs 48 kHz", sr / 1000.0));
                 }
                 let meta_note = meta_parts.join(" · ");
 
@@ -12852,7 +12883,7 @@ impl TonexManager {
         }
         self.status = None;
         self.error = Some(format!(
-            "Pedal could not write slot {} to flash; edits remain unsaved",
+            "Pi could not write slot {} to flash; edits remain unsaved",
             slot + 1
         ));
     }
@@ -13106,7 +13137,7 @@ fn connect_own_pedal(
         let (uid, events) = ports.identify(Duration::from_millis(1200));
         if !has_telemetry(&events) {
             std::thread::spawn(move || drop(ports));
-            return Err(format!("No OpenRig pedal answered on Bluetooth MIDI adapter {name}"));
+            return Err(format!("No OpenRig Pi answered on Bluetooth MIDI adapter {name}"));
         }
         if let Some(uid) = uid {
             crate::window_pedal::note_primary(uid);
@@ -16790,7 +16821,7 @@ mod undo_tests {
 
         mgr.fw_ver = Some((1, 4, 7));
         mgr.apply_intent(TonexIntent::BeatOne);
-        assert_eq!(mgr.status.as_deref(), Some("Beat 1 requires a connected pedal on firmware v1.4.7+"));
+        assert_eq!(mgr.status.as_deref(), Some("Beat 1 requires a Pi on version v1.4.7+"));
     }
 
     #[test]

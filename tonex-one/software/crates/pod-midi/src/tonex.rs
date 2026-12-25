@@ -2966,6 +2966,10 @@ pub struct TonexFsHoldCfg {
 pub enum TonexEvent {
     /// A Raspberry Pi took an A2-Full capture (0), or not: 1 damaged on the way, 2 no room.
     PiFullStored(u8),
+    /// The MIDI controllers on the Pi's own USB ports, by name; "" = none.
+    PiController(String),
+    /// What such a controller sent. The Pi has already run it through its MIDI map.
+    PiControllerSent(crate::Message),
     Telemetry(TonexTelemetry),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
     /// audio chip answered, so it runs on the pedal it was built for. `false` = the wrong pedal for
@@ -3860,6 +3864,15 @@ impl TonexMidi {
     /// The Pi didn't take an A2-Full capture: send the next one whole, even if it was sent before.
     pub fn forget_sent_full(&mut self) {
         self.full_sent.clear();
+    }
+
+    /// While the app learns a control, what the Pi's own controller sends only comes here and runs
+    /// nothing. It ends by itself after 30 s.
+    pub fn set_pi_learning(&mut self, on: bool) -> Result<()> {
+        if !self.is_pi {
+            return Ok(());
+        }
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 6, u8::from(on), 0xF7])
     }
 
     /// Sends A2-Full weights to the Pi (once per connection) and returns their handle: 1,871 floats
@@ -5904,6 +5917,12 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
         let cmd = bytes[4];
         match cmd {
             0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
+            0x5D if bytes.len() == 10 && bytes[5] == 4 => {
+                return crate::Message::parse(&[bytes[6] | 0x80, bytes[7], bytes[8]]).map(TonexEvent::PiControllerSent);
+            }
+            0x5D if bytes.len() >= 7 && bytes[5] == 5 => {
+                return Some(TonexEvent::PiController(String::from_utf8_lossy(&bytes[6..bytes.len() - 1]).trim().to_string()));
+            }
             SYSEX_REPORT_PARAM if bytes.len() >= 8 => {
                 return Some(TonexEvent::Param { id: bytes[5] & 0x7F, value: bytes[6] & 0x7F });
             }
@@ -6755,6 +6774,8 @@ pub fn pedal_map_entry(target: &crate::map::Target) -> Option<(u8, u8, u8)> {
         Target::TonexFxParam { block, pidx } => Some((6, (*block as u8) & 0x0F, (*pidx as u8) & 3)),
         Target::TonexParam { cc } => Some((7, cc & 0x7F, 0)),
         Target::TonexStompMode { mode } => Some((8, (*mode).min(4), 0)),
+        Target::TonexNextPreset => Some((9, 0, 0)),
+        Target::TonexPreviousPreset => Some((10, 0, 0)),
         Target::TonexSave => Some((11, 0, 0)),
         Target::TonexSplitBlend => Some((12, 0, 0)),
         Target::TonexSplitToggle => Some((13, 0, 0)),
@@ -6814,6 +6835,8 @@ pub fn pedal_entry_mapping(e: &PedalMapEntry) -> Option<crate::map::Mapping> {
         6 => Target::TonexFxParam { block: (e.arg0 & 0x0F) as usize, pidx: (e.arg1 & 3) as usize },
         7 => Target::TonexParam { cc: e.arg0 & 0x7F },
         8 => Target::TonexStompMode { mode: e.arg0.min(4) },
+        9 => Target::TonexNextPreset,
+        10 => Target::TonexPreviousPreset,
         11 => Target::TonexSave,
         12 => Target::TonexSplitBlend,
         13 => Target::TonexSplitToggle,
@@ -8128,7 +8151,7 @@ mod tests {
         e.arg1 |= 2 << PEDAL_MAP_PRESS_SHIFT;
         assert_eq!(pedal_entry_mapping(&e).unwrap().press, Press::Hold, "the block sits above the tap/hold bits");
         assert!(plate.takes_press() && plate.is_key_mappable() && !plate.is_switch() && plate.is_tonex());
-        assert_eq!(plate.label(), "ToneX Stereo Reverb slot → Reverb: Plate".replace("Plate", &crate::tonex_models::REVERB_MODELS[1]));
+        assert_eq!(plate.label(), "Stereo Reverb slot → Reverb: Plate".replace("Plate", &crate::tonex_models::REVERB_MODELS[1]));
 
         let mut s = TonexLedState::default();
         s.fx_models[FX_REVERB] = 0;

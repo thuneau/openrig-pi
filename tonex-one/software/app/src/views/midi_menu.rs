@@ -159,22 +159,22 @@ pub fn manual_notes(map: &MidiMap, target: &Target, control: Control, press: Pre
         .map(|m| format!("{}{}", m.target.label(), m.press.suffix()))
         .collect();
     let warning = if pedal_map_entry(target).is_none() {
-        Some("The pedal can't run this function by itself: it works while OpenRig runs, with the controller on the computer.".to_string())
+        Some("The Pi can't run this function by itself: it works while OpenRig runs, with the controller on the computer.".to_string())
     } else if matches!(control, Control::Mmc { .. }) && !fw.runs_mmc() {
-        Some("The pedal's firmware is older than v1.3.47, which can't run MMC commands by itself: this one works only while \
-             OpenRig runs. Update the firmware to have the pedal run it on its own."
+        Some("The Pi's firmware is older than v1.3.47, which can't run MMC commands by itself: this one works only while \
+             OpenRig runs. Update the firmware to have the Pi run it on its own."
             .to_string())
     } else if pedal_reserved(control, fw) {
         Some(match control {
-            Control::Pc { .. } => "The pedal's firmware is older than v1.3.46, which picks presets with program changes 0–15 on channel 1 \
-                 itself, so this one isn't stored on the pedal (it works only while OpenRig runs). Update the firmware, or use channel 2–16."
+            Control::Pc { .. } => "The Pi's firmware is older than v1.3.46, which picks presets with program changes 0–15 on channel 1 \
+                 itself, so this one isn't stored on the Pi (it works only while OpenRig runs). Update the firmware, or use channel 2–16."
                 .to_string(),
-            _ => "The pedal's firmware is older than v1.3.46, which OpenRig sets with CC 14–36 on channel 1, so this one isn't stored on \
-                 the pedal (it works only while OpenRig runs). Update the firmware, or use another number or channel 2–16."
+            _ => "The Pi's firmware is older than v1.3.46, which OpenRig sets with CC 14–36 on channel 1, so this one isn't stored on \
+                 the Pi (it works only while OpenRig runs). Update the firmware, or use another number or channel 2–16."
                 .to_string(),
         })
     } else if pedal_map_full_for(map, target, fw) {
-        Some(format!("The pedal's MIDI memory is full ({PEDAL_MIDI_MAP_MAX} mappings): this one works only while OpenRig runs."))
+        Some(format!("The Pi's MIDI memory is full ({PEDAL_MIDI_MAP_MAX} mappings): this one works only while OpenRig runs."))
     } else {
         None
     };
@@ -372,7 +372,7 @@ fn light_hint(device: &str) -> String {
 
 /// The pedal's own MIDI mapping table: which of `map`'s mappings it holds and runs by itself.
 pub fn pedal_memory(map: &MidiMap, fw: PedalFw) -> DeviceMidiMemory {
-    DeviceMidiMemory { device: "pedal".into(), capacity: PEDAL_MIDI_MAP_MAX, stored: pedal_stored(map, fw) }
+    DeviceMidiMemory { device: "Pi".into(), capacity: PEDAL_MIDI_MAP_MAX, stored: pedal_stored(map, fw) }
 }
 
 /// Would learning `target` now find the pedal's MIDI memory full?
@@ -443,6 +443,7 @@ pub fn panel(
     midi: Midi,
     pressed: Option<Control>,
     pedal: bool,
+    top: Option<MidiMenuSection>,
     section: Option<MidiMenuSection>,
     out: &mut Vec<Intent>,
 ) {
@@ -530,9 +531,10 @@ pub fn panel(
             .collect(),
         picked: None,
     };
-    let shown_panel = openrig_core::controllers::show_controllers_panel(
+    let shown_panel = openrig_core::controllers::show_controllers_panel_under(
         ctx,
         open,
+        top,
         &summary,
         memory.as_ref(),
         Some(&mut extra),
@@ -651,7 +653,7 @@ mod tests {
         assert!(info.press_modes, "a button offers Learn MIDI for Hold");
         assert!(!super::info(&ctx, &Target::TonexParam { cc: 18 }, Some(&r)).press_modes, "a knob doesn't");
         let notes = manual_notes(r.map(), &Target::TonexSave, stomp, Press::Any, PedalFw::CURRENT);
-        assert_eq!(notes.also_runs, vec!["ToneX tap tempo tap".to_string(), "ToneX tuner on/off hold".to_string()], "an on-press mapping runs with both halves");
+        assert_eq!(notes.also_runs, vec!["Tap tempo tap".to_string(), "Tuner on/off hold".to_string()], "an on-press mapping runs with both halves");
         let notes = manual_notes(r.map(), &Target::TonexTuner, stomp, Press::Hold, PedalFw::CURRENT);
         assert!(notes.also_runs.is_empty(), "the tap half never runs with the hold: {:?}", notes.also_runs);
     }

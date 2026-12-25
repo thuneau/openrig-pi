@@ -90,7 +90,10 @@ impl RigModule for TonexOneRig {
                     "TONE3000 embedded A2 engines (MIT)",
                 ),
             ],
-            credits_footer: "Also uses egui/eframe, midir, rfd, serde, windows-rs, and Teensyduino imxrt.h. Independent MIT open-source software by askit.fun — not affiliated with IK Multimedia.".into(),
+            credits_footer: if pi { "Also uses egui/eframe, midir, rfd, serde, windows-rs, Circle by R. Stange (GPL v3, on the Pi) and Monocypher. Open-source software, not affiliated with IK Multimedia, RME or Audient." } else { "Also uses egui/eframe, midir, rfd, serde, windows-rs, and Teensyduino imxrt.h. Independent MIT open-source software by askit.fun — not affiliated with IK Multimedia." }.into(),
+            based_on: pi.then(|| {
+                CreditEntry::new("OpenRig for ToneX One", "https://github.com/askitcommv-bit/openrig-tonex-one", "by askit.fun (MIT). Please don't ask there for help with this version.")
+            }),
         }
     }
 
@@ -270,6 +273,13 @@ impl RigModule for TonexOneRig {
             m.set_claimed_pedal_port(live_key.clone());
             self.tonex.set_ble_pedal_resolved_key(live_key.clone());
             let led_state = self.tonex.is_connected().then(|| self.tonex.led_state());
+            m.set_on_pi(self.tonex.pi_controller());
+            for sent in self.tonex.take_pi_controller_sent() {
+                for act in m.from_pi(sent, self.tonex.pedal_fw()) {
+                    run_control_action(&mut self.tonex, act);
+                }
+            }
+            self.tonex.set_pi_learning(m.router().learning().is_some());
             let (actions, hold_due) = m.pump(led_state.as_ref());
             if self.tonex.ble_pedal_port().is_some() {
                 let ready = live_key
@@ -310,7 +320,7 @@ impl RigModule for TonexOneRig {
                                     .collect();
                                 m.take_in_from_pedal(&learned);
                                 shell.notice = Some(format!(
-                                    "Took in {} MIDI mapping(s) made on the pedal (ALT + controller button).",
+                                    "Took in {} MIDI mapping(s) made on the Pi (ALT + controller button).",
                                     learned.len()
                                 ));
                             }
@@ -335,7 +345,7 @@ impl RigModule for TonexOneRig {
                             s.push_str(&format!(" (+ {n} MIDI mapping(s))"));
                         } else {
                             shell.notice = Some(format!(
-                                "Imported {n} MIDI mapping(s) from the pedal."
+                                "Imported {n} MIDI mapping(s) from the Pi."
                             ));
                         }
                     }
@@ -421,7 +431,7 @@ impl RigModule for TonexOneRig {
                     let name = self.tonex.commit_starter_pack(setlist, inst.target.as_ref());
                     inst.installed(name.clone());
                     self.tonex.status = Some(format!(
-                        "Starter pack: {} of {} presets in the \"{name}\" setlist - click \"Push to Pedal\" to load it",
+                        "Starter pack: {} of {} presets in the \"{name}\" setlist - click \"Push to Pi\" to load it",
                         inst.done_count(),
                         inst.items.len(),
                     ));
@@ -694,6 +704,15 @@ impl RigModule for TonexOneRig {
             let pedal = self.tonex.is_connected() && menu.as_ref().is_none_or(|c| c.pedal_map_shown);
             let mut from_section = Vec::new();
             let ble_pedal_port = self.tonex.ble_pedal_port();
+            let mut from_top = Vec::new();
+            let pi_router = midi_for_bar.filter(|_| crate::window_pedal::is_pi()).and_then(|(name, r, _)| Some((name, r?)));
+            let mut draw_top = |ui: &mut egui::Ui| {
+                if let Some((name, router)) = pi_router {
+                    let found = views::midi_menu::controller_connected(ui.ctx()).then_some(name);
+                    views::controllers_menu::footswitch_and_knobs(ui, found, router, &mut from_top);
+                }
+                false
+            };
             let mut draw_section = |ui: &mut egui::Ui| match menu.as_ref() {
                 Some(c) => views::controllers_menu::section(ui, c, ble_pedal_port, &mut from_section),
                 None => false,
@@ -706,9 +725,11 @@ impl RigModule for TonexOneRig {
                 midi_for_bar.and_then(|(_, r, _)| r),
                 midi_for_bar.and_then(|(_, _, p)| p),
                 pedal,
+                pi_router.is_some().then_some(&mut draw_top as &mut dyn FnMut(&mut egui::Ui) -> bool),
                 menu.is_some().then_some(&mut draw_section as &mut dyn FnMut(&mut egui::Ui) -> bool),
                 &mut out,
             );
+            out.extend(from_top);
             out.extend(from_section);
         }
 
@@ -815,7 +836,7 @@ impl TonexOneRig {
             Some(_) if was_connected && !self.tonex.can_reboot_to_sdp() => {
                 let ver = self.tonex.fw_version_label().unwrap_or_else(|| "OpenRig".into());
                 self.fw_boot.fail(format!(
-                    "The installed {ver} can't switch the pedal to SDP mode by itself (v1.2.16 and later can). Unplug USB-C, press and hold the stomp footswitch, plug USB-C back in, release the footswitch once the ALT light turns blue, then click Step 1 again."
+                    "The installed {ver} can't switch the Pi to SDP mode by itself (v1.2.16 and later can). Unplug USB-C, press and hold the stomp footswitch, plug USB-C back in, release the footswitch once the ALT light turns blue, then click Step 1 again."
                 ));
             }
             Some(image) => {
@@ -879,7 +900,7 @@ impl TonexOneRig {
                             "MIDI mappings loaded.".into()
                         } else {
                             format!(
-                                "MIDI mappings loaded. {app_only} of them don't fit in the pedal's memory ({} mappings) and work only while OpenRig is running.",
+                                "MIDI mappings loaded. {app_only} of them don't fit in the Pi's memory ({} mappings) and work only while OpenRig is running.",
                                 pod_midi::tonex::PEDAL_MIDI_MAP_MAX
                             )
                         });

@@ -66,7 +66,7 @@ impl QuickSetup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickResult {
     pub added: usize,
-    /// The functions left out because they already had a mapping, e.g. "ToneX slot 3 (Note 60 ch 1)".
+    /// The functions left out because they already had a mapping, e.g. "Slot 3 (Note 60 ch 1)".
     pub kept: Vec<String>,
     /// One sentence for the user.
     pub message: String,
@@ -140,8 +140,8 @@ mod tests {
         let res = apply(&mut r, QuickSetup::PresetsOnProgramChange, 0, |_| "Note 60 ch 1".into());
         assert_eq!(res.added, 15);
         assert_eq!(r.map().control_of(&Target::TonexPreset { slot: 2 }), Some(foot));
-        assert_eq!(res.kept, vec!["ToneX slot 3 (Note 60 ch 1)".to_string()]);
-        assert!(res.message.ends_with("Kept as they were: ToneX slot 3 (Note 60 ch 1)."));
+        assert_eq!(res.kept, vec!["Slot 3 (Note 60 ch 1)".to_string()]);
+        assert!(res.message.ends_with("Kept as they were: Slot 3 (Note 60 ch 1)."));
         // Applying it again adds nothing and keeps nothing new to say.
         let again = apply(&mut r, QuickSetup::PresetsOnProgramChange, 0, |_| "Note 60 ch 1".into());
         assert_eq!((again.added, again.kept.len()), (0, 1));

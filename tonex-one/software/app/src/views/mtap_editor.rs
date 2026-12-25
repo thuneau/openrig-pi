@@ -326,7 +326,7 @@ fn time_row(ui: &mut egui::Ui, blk: usize, unit: &mut TonexMtapUnit, i: usize, t
             }
             if let Some(resp) = r {
                 if unit.tap_ms(i, time_ms) > MEMORY_MS + 0.5 {
-                    resp.on_hover_text(format!("Plays at {MEMORY_MS:.0} ms: the longest echo the pedal holds"));
+                    resp.on_hover_text(format!("Plays at {MEMORY_MS:.0} ms: the longest echo the Pi holds"));
                 }
             }
         });
@@ -365,7 +365,7 @@ fn time_row(ui: &mut egui::Ui, blk: usize, unit: &mut TonexMtapUnit, i: usize, t
             }
         }
         if unit.tap_ms(i, time_ms) > MEMORY_MS + 0.5 {
-            r.on_hover_text(format!("Plays at {MEMORY_MS:.0} ms: the longest echo the pedal holds"));
+            r.on_hover_text(format!("Plays at {MEMORY_MS:.0} ms: the longest echo the Pi holds"));
         }
     });
 }

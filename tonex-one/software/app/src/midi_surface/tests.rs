@@ -35,7 +35,7 @@ fn mappings_set_up_without_a_controller_carry_over_to_the_next_one() {
     assert!(dir.join("midi").join("FCB1010.json").exists());
     s.edit(|r| r.assign(c, Target::TonexTrails, false, Press::Any));
     let note = learn_notice(s.router().map(), c, &Target::TonexTrails).expect("shares the control");
-    assert!(note.contains("Also runs ToneX tuner on/off: both will run."), "{note}");
+    assert!(note.contains("Also runs Tuner on/off: both will run."), "{note}");
     assert_eq!(learn_notice(s.router().map(), Control::Note { channel: 0, note: 1 }, &Target::TonexSave), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -82,7 +82,7 @@ fn a_controller_button_taps_and_holds() {
     let t0 = Instant::now();
     assert!(s.handle(down, t0).is_empty(), "the press learns the hold");
     let note = s.take_learn_notice().unwrap();
-    assert!(note.contains("hold → ToneX tuner on/off. A tap runs ToneX tap tempo."), "{note}");
+    assert!(note.contains("hold → Tuner on/off. A tap runs Tap tempo."), "{note}");
     let ms = Duration::from_millis;
 
     assert!(s.handle(down, t0).is_empty(), "a tap / hold button waits");
@@ -110,7 +110,7 @@ fn learning_an_assigned_control_waits_for_replace_add_or_tap_hold() {
     assert!(s.router().pending_learn().is_some());
     s.edit(|r| r.resolve_learn(SharedChoice::TapHold));
     let note = s.take_learn_notice().unwrap();
-    assert!(note.contains("tap → ToneX slot 2. Holding it 0.6 s runs ToneX slot 1."), "{note}");
+    assert!(note.contains("tap → Slot 2. Holding it 0.6 s runs Slot 1."), "{note}");
     let saved = MidiMap::from_json(&std::fs::read_to_string(&s.pedal.map_path).unwrap()).unwrap();
     assert_eq!(saved.mapping_for_target(&Target::TonexPreset { slot: 0 }).unwrap().press, Press::Hold, "and it's saved");
     let _ = std::fs::remove_dir_all(&dir);
@@ -244,5 +244,30 @@ fn preferred_wired_port_persists_unignores_and_switches_from_interface() {
 
     let reloaded = MidiSurface::open_in(&dir);
     assert_eq!(reloaded.preferred_wired.as_deref(), Some("Launchkey Mini MK3"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_controller_on_the_pi_teaches_the_map_and_the_pi_runs_what_it_holds() {
+    let dir = temp_dir("on-pi");
+    let mut s = MidiSurface::open_in(&dir);
+    let fw = pod_midi::tonex::PedalFw::CURRENT;
+    let press = |cc| pod_midi::Message::Cc { channel: 0, cc, value: 127 };
+    assert!(!s.is_connected());
+    s.set_on_pi(Some("USB MIDI Cable"));
+    assert!(s.is_connected() && s.name() == "USB MIDI Cable");
+    s.edit(|r| r.learn(Target::TonexNextPreset));
+    assert!(s.from_pi(press(80), fw).is_empty());
+    assert!(s.router().map().mapping_for_target(&Target::TonexNextPreset).is_some());
+    let _ = s.pump(None);
+    assert!(s.syncs_to_pedal(), "the Pi gets the map");
+    // The Pi runs this one: the app must not run it a second time.
+    assert!(s.from_pi(press(80), fw).is_empty());
+    // A function only the app knows does run here.
+    s.edit(|r| r.learn(Target::TonexAbCompare));
+    s.from_pi(press(81), fw);
+    assert_eq!(s.from_pi(press(81), fw).len(), 1);
+    s.set_on_pi(None);
+    assert!(!s.is_connected());
     let _ = std::fs::remove_dir_all(&dir);
 }

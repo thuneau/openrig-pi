@@ -13,14 +13,14 @@ pub const UNITS: &[[&str; 2]] = &[["NAM 1", "Cab 1"], ["NAM 2", "Cab 2"]];
 /// Where the TONE3000 window loads on `pedal` (its name): the 16 preset slots, by name; `loaded` is
 /// what the bar's slot and unit hold now (capture, IR), `sending` a load still going to the pedal.
 pub fn target<'a>(pedal: &'a str, slot_names: &'a [String], loaded: [Option<&'a Path>; 2], sending: bool) -> TargetSpec<'a> {
-    TargetSpec { device: pedal, slots: slot_names, units: UNITS, note: Some("A2-Lite captures run natively on the pedal"), loaded, sending }
+    TargetSpec { device: pedal, slots: slot_names, units: UNITS, note: Some("A2-Lite captures run natively on the Pi"), loaded, sending }
 }
 
 /// Whether ToneX One plays a downloaded file (the browser greys out the others): a capture
 /// must hold a NAM A2-Lite model. Runs on the browser's listing thread.
 pub fn playable(path: &Path, kind: FileKind) -> Option<String> {
     match kind {
-        FileKind::Nam => pod_midi::tonex::extract_a2lite_with_meta(path).err().map(|_| "Not an A2 capture: the pedal plays NAM A2 (A2-Lite) captures".to_string()),
+        FileKind::Nam => pod_midi::tonex::extract_a2lite_with_meta(path).err().map(|_| "Not an A2 capture: the Pi plays NAM A2 (A2-Lite) captures".to_string()),
         FileKind::Ir => None,
     }
 }

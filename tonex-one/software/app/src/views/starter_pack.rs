@@ -192,7 +192,7 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, t: &Browser, install: Opt
     .show(ctx, |ui| {
         ui.label(
             RichText::new(
-                "Eighteen well-known amp + cab captures from TONE3000, from clean to metal and bass: six banks of three on the TONEX Pedal (clean, edge, crunch, rock, high gain, bass). Push to Pedal sends them to the pedal.\n\nEach capture is a full rig: amp, cab and mic are in the capture, so the presets keep Cab 1 and Cab 2 off. Turning a cab on would add a second one.",
+                "Eighteen well-known amp + cab captures from TONE3000, from clean to metal and bass: six banks of three (clean, edge, crunch, rock, high gain, bass). Push to Pi sends them to the Pi.\n\nEach capture is a full rig: amp, cab and mic are in the capture, so the presets keep Cab 1 and Cab 2 off. Turning a cab on would add a second one.",
             )
             .size(12.5),
         );
@@ -295,7 +295,7 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, t: &Browser, install: Opt
                 let of = install.map_or(0, |i| i.items.len());
                 // The setlist may have been renamed or deleted since: then say no name.
                 let text = if tonex.setlists.iter().any(|s| s.name == *setlist) {
-                    format!("{loaded} of {of} presets are in the \"{setlist}\" setlist. Click Push to Pedal to load it onto the pedal.")
+                    format!("{loaded} of {of} presets are in the \"{setlist}\" setlist. Click Push to Pi to load it onto the Pi.")
                 } else {
                     format!("{loaded} of {of} presets were installed.")
                 };

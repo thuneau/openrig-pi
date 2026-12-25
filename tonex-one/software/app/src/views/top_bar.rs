@@ -111,7 +111,7 @@ fn desktop_bar(
                                         .sense(egui::Sense::hover()),
                                     )
                                 })
-                                .on_hover_text("Connected to pedal over Bluetooth LE MIDI adapter (Beta)");
+                                .on_hover_text("Connected to the Pi over Bluetooth LE MIDI adapter (Beta)");
                             }
                         } else {
                             // No pedal to measure it: the same number worked out from the chain (r/tonex #114)
@@ -190,7 +190,7 @@ fn desktop_bar(
                                 .fw_version_label()
                                 .unwrap_or_else(|| "an older version".into());
                             format!(
-                                "Newer firmware {BUNDLED_FW_VERSION} available (pedal runs {cur}) - click to update"
+                                "Newer firmware {BUNDLED_FW_VERSION} available (Pi runs {cur}) - click to update"
                             )
                         } else {
                             "Boot OpenRig Firmware to RAM (RAM only), back up stock firmware, or manage custom firmware"
@@ -223,7 +223,7 @@ fn desktop_bar(
                         if !tight_touch
                             && ui
                                 .button("Reconnect")
-                                .on_hover_text(format!("Reconnect {pedal} USB MIDI"))
+                                .on_hover_text(format!("Reconnect {pedal}"))
                                 .clicked()
                         {
                             out.push(Intent::Tonex(TonexIntent::Reconnect));
@@ -259,12 +259,12 @@ fn desktop_bar(
                                 openrig_core::widgets::PanelToggle {
                                     key: "tonex_library",
                                     label: "Setlists & Presets",
-                                    hint: "Left sidebar with PC setlists and 16 hardware preset slots · right-click: Map Key / MIDI",
+                                    hint: "Left sidebar with PC setlists and preset slots · right-click: Map Key / MIDI",
                                 },
                                 openrig_core::widgets::PanelToggle {
                                     key: "tonex_toolbar",
                                     label: "Rig Controls",
-                                    hint: "Play bar (Bypass, Trails, Tuner, A/B, Tap Tempo, Footswitch & Pedal Knobs) · right-click: Map Key / MIDI",
+                                    hint: "Play bar (Bypass, Trails, Tuner, A/B, Tap Tempo, preset color, Looper) · right-click: Map Key / MIDI",
                                 },
                                 openrig_core::widgets::PanelToggle {
                                     key: "tonex_flow",
@@ -325,17 +325,17 @@ fn pedals_button(ui: &mut egui::Ui, tonex: &TonexManager) {
     }
     let model = tonex.board.map(|b| b.usb_name());
     let this = match tonex.chip_uid {
-        Some(uid) => wp::pedal_label(model.unwrap_or("Pedal"), uid),
+        Some(uid) => wp::pedal_label(model.unwrap_or("Pi"), uid),
         None => "Pedals".to_string(),
     };
     ui.separator();
     ui.menu_button(format!("{this} ▾"), |ui| {
-        ui.label(RichText::new("Each pedal has its own window, with its own setlists and settings.").size(12.0).color(theme::MUTED));
+        ui.label(RichText::new("Each Pi has its own window, with its own setlists and settings.").size(12.0).color(theme::MUTED));
         if others.free.is_empty() {
-            ui.label(RichText::new("Every plugged-in pedal has a window.").size(12.0));
+            ui.label(RichText::new("Every plugged-in Pi has a window.").size(12.0));
         }
         for &uid in &others.free {
-            let name = wp::pedal_label("Pedal", uid);
+            let name = wp::pedal_label("Pi", uid);
             if ui.button(format!("Open {name} in a new window")).clicked() {
                 let _ = wp::open_window_for(uid);
                 ui.close_menu();
@@ -513,7 +513,7 @@ pub(super) fn cpu_estimate_tip(est: &pod_midi::tonex_cpu::CpuEstimate) -> String
         tip.push_str(&format!("\n{}  {:.0}%", cpu_part_name(blk, eff), cost));
     }
     if est.percent() >= 95 {
-        tip.push_str("\n\nOver ~95% the pedal can crackle: bypass a block or use one amp.");
+        tip.push_str("\n\nOver ~95% the Pi can crackle: bypass a block or use one amp.");
     }
     tip
 }

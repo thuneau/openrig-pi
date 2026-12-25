@@ -280,10 +280,10 @@ impl Target {
 
     pub fn label(&self) -> String {
         match self {
-            Target::TonexPreset { slot } => format!("ToneX slot {}", slot + 1),
-            Target::TonexBypass => "ToneX bypass on/off".into(),
-            Target::TonexTuner => "ToneX tuner on/off".into(),
-            Target::TonexTrails => "ToneX trails on/off".into(),
+            Target::TonexPreset { slot } => format!("Slot {}", slot + 1),
+            Target::TonexBypass => "Bypass on/off".into(),
+            Target::TonexTuner => "Tuner on/off".into(),
+            Target::TonexTrails => "Trails on/off".into(),
             Target::TonexToggleBlock { block } => {
                 let nm = match *block {
                     crate::tonex::FX_GATE => "Noise Gate",
@@ -302,9 +302,9 @@ impl Target {
                     crate::tonex::FX_CAB2 => "Cabinet & Mics 2",
                     _ => "FX Block",
                 };
-                format!("ToneX {nm} on/off")
+                format!("{nm} on/off")
             }
-            Target::TonexSave => "ToneX save preset".into(),
+            Target::TonexSave => "Save preset".into(),
             Target::TonexStompMode { mode } => {
                 let nm = match *mode {
                     0 => "A/B Dual",
@@ -313,47 +313,47 @@ impl Target {
                     3 => "Looper",
                     _ => "Pedalboard",
                 };
-                format!("ToneX mode: {nm}")
+                format!("Mode: {nm}")
             }
-            Target::TonexAbCompare => "ToneX A/B compare".into(),
-            Target::TonexTapTempo => "ToneX tap tempo".into(),
-            Target::TonexBeatOne => "ToneX beat one".into(),
-            Target::TonexSplitToggle => "ToneX Split A/B on/off".into(),
-            Target::TonexSplitBlend => "ToneX Split A/B blend".into(),
-            Target::TonexFreezeTrigger => "ToneX Audio Freeze hold/latch".into(),
-            Target::TonexDelayKillDry => "ToneX Delay Kill Dry on/off".into(),
-            Target::TonexDiRec => "ToneX DI loop record/stop".into(),
-            Target::TonexDiPlay => "ToneX DI loop play/stop".into(),
-            Target::TonexLoopTap { index: 3.. } => "ToneX looper: all loops play/stop".into(),
-            Target::TonexLoopStop { index: 3.. } => "ToneX looper: all loops stop".into(),
-            Target::TonexLoopClear { index: 3.. } => "ToneX looper: all loops clear".into(),
-            Target::TonexLoopLevel { index: 3.. } => "ToneX looper: all loops volume".into(),
-            Target::TonexLoopTap { index } => format!("ToneX looper: loop {} record/play/mute", index + 1),
-            Target::TonexLoopStop { index } => format!("ToneX looper: loop {} stop", index + 1),
-            Target::TonexLoopClear { index } => format!("ToneX looper: loop {} clear", index + 1),
-            Target::TonexLoopLevel { index } => format!("ToneX looper: loop {} volume", index + 1),
+            Target::TonexAbCompare => "A/B compare".into(),
+            Target::TonexTapTempo => "Tap tempo".into(),
+            Target::TonexBeatOne => "Beat one".into(),
+            Target::TonexSplitToggle => "Split A/B on/off".into(),
+            Target::TonexSplitBlend => "Split A/B blend".into(),
+            Target::TonexFreezeTrigger => "Audio Freeze hold/latch".into(),
+            Target::TonexDelayKillDry => "Delay Kill Dry on/off".into(),
+            Target::TonexDiRec => "DI loop record/stop".into(),
+            Target::TonexDiPlay => "DI loop play/stop".into(),
+            Target::TonexLoopTap { index: 3.. } => "Looper: all loops play/stop".into(),
+            Target::TonexLoopStop { index: 3.. } => "Looper: all loops stop".into(),
+            Target::TonexLoopClear { index: 3.. } => "Looper: all loops clear".into(),
+            Target::TonexLoopLevel { index: 3.. } => "Looper: all loops volume".into(),
+            Target::TonexLoopTap { index } => format!("Looper: loop {} record/play/mute", index + 1),
+            Target::TonexLoopStop { index } => format!("Looper: loop {} stop", index + 1),
+            Target::TonexLoopClear { index } => format!("Looper: loop {} clear", index + 1),
+            Target::TonexLoopLevel { index } => format!("Looper: loop {} volume", index + 1),
             Target::TonexLoopTone { index, band } => {
                 let b = crate::tonex::LOOP_TONE_BANDS.get(*band as usize).copied().unwrap_or("tone");
                 if *index >= 3 {
-                    format!("ToneX looper: all loops {}", b.to_lowercase())
+                    format!("Looper: all loops {}", b.to_lowercase())
                 } else {
-                    format!("ToneX looper: loop {} {}", index + 1, b.to_lowercase())
+                    format!("Looper: loop {} {}", index + 1, b.to_lowercase())
                 }
             }
-            Target::TonexLoopReverse { index: 3.. } => "ToneX looper: all loops reverse on/off".into(),
-            Target::TonexLoopHalf { index: 3.. } => "ToneX looper: all loops half speed on/off".into(),
-            Target::TonexLoopReverse { index } => format!("ToneX looper: loop {} reverse on/off", index + 1),
-            Target::TonexLoopHalf { index } => format!("ToneX looper: loop {} half speed on/off", index + 1),
-            Target::TonexAutosave => "ToneX auto-save on/off".into(),
-            Target::TonexKnobLock => "ToneX knob lock on/off".into(),
+            Target::TonexLoopReverse { index: 3.. } => "Looper: all loops reverse on/off".into(),
+            Target::TonexLoopHalf { index: 3.. } => "Looper: all loops half speed on/off".into(),
+            Target::TonexLoopReverse { index } => format!("Looper: loop {} reverse on/off", index + 1),
+            Target::TonexLoopHalf { index } => format!("Looper: loop {} half speed on/off", index + 1),
+            Target::TonexAutosave => "Auto-save on/off".into(),
+            Target::TonexKnobLock => "Knob lock on/off".into(),
             Target::TonexSetBlockType { block, model } => {
-                format!("ToneX {} slot → {}", block_name(*block), crate::tonex_models::type_name(*block, *model))
+                format!("{} slot → {}", block_name(*block), crate::tonex_models::type_name(*block, *model))
             }
-            Target::TonexPreviousPreset => "ToneX previous preset".into(),
-            Target::TonexNextPreset => "ToneX next preset".into(),
-            Target::TonexPreviousBank => "ToneX previous bank".into(),
-            Target::TonexNextBank => "ToneX next bank".into(),
-            Target::TonexBank { bank } => format!("ToneX Bank {:02}", bank + 1),
+            Target::TonexPreviousPreset => "Previous preset".into(),
+            Target::TonexNextPreset => "Next preset".into(),
+            Target::TonexPreviousBank => "Previous bank".into(),
+            Target::TonexNextBank => "Next bank".into(),
+            Target::TonexBank { bank } => format!("Bank {:02}", bank + 1),
             Target::TonexTogglePanel { panel } => {
                 let nm = match panel.as_str() {
                     "tonex_library" => "Setlists & Presets",
@@ -365,10 +365,10 @@ impl Target {
                 format!("Panel: {nm} show/hide")
             }
             Target::TonexParam { cc } => match crate::tonex::param_name(*cc) {
-                Some((nm, _)) => format!("ToneX {nm}"),
-                None => format!("ToneX param {cc}"),
+                Some((nm, _)) => format!("{nm}"),
+                None => format!("Param {cc}"),
             },
-            Target::TonexFxParam { block, pidx } => format!("ToneX {} · param {}", block_name(*block), pidx + 1),
+            Target::TonexFxParam { block, pidx } => format!("{} · param {}", block_name(*block), pidx + 1),
             _ => "External target".into(),
         }
     }

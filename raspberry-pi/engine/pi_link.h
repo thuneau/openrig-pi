@@ -14,6 +14,10 @@ extern "C" {
 /* Core 0. Opening starts a new session: the engine forgets the last one's role and streams. */
 void     pi_link_open(void);
 void     pi_link_close(void);
+/* A MIDI controller on the Pi's own USB ports. Its channel messages run the MIDI map, and go to the app
+ * too, so that it can learn. One caller at a time (the USB interrupt). */
+void     pi_controller_put(const uint8_t *message, uint32_t bytes);
+void     pi_controller_name(const char *name);  /* "" = none. The text must stay. */
 uint32_t pi_link_rx_room(void);
 void     pi_link_rx_put(const uint8_t *d, uint32_t n);  /* n <= room */
 uint32_t pi_link_tx_take(uint8_t *d, uint32_t max);

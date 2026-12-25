@@ -67,7 +67,7 @@ pub fn show(
             done = true;
         }
 
-        adaptive::sheet_heading(ui, "Pedal");
+        adaptive::sheet_heading(ui, "Pi");
         if adaptive::sheet_button(ui, layout, "Stage view").clicked() {
             out.push(Intent::StageView(true));
             done = true;
@@ -93,11 +93,11 @@ pub fn show(
         }
 
         adaptive::sheet_heading(ui, "App");
-        if adaptive::sheet_button(ui, layout, "Updates").clicked() {
+        if !crate::window_pedal::is_pi() && adaptive::sheet_button(ui, layout, "Updates").clicked() {
             shell.open_updater(ctx);
             done = true;
         }
-        if adaptive::sheet_button(ui, layout, "Support & About").clicked() {
+        if adaptive::sheet_button(ui, layout, if crate::window_pedal::is_pi() { "About" } else { "Support & About" }).clicked() {
             shell.open_support(ctx);
             done = true;
         }

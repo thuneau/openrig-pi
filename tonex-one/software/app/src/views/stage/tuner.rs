@@ -117,7 +117,7 @@ pub fn show_tuner_panel(
         let interactive = ui.is_enabled() && !super::layout::edit_layout_mode(ui.ctx());
         let tun_resp = ui
             .add_enabled(connected && interactive, tun_btn)
-            .on_hover_text("Toggle onboard pedal tuner (T)");
+            .on_hover_text("Toggle onboard Pi tuner (T)");
         if connected && interactive {
             crate::views::midi_menu::attach_with_published(&tun_resp, pod_midi::map::Target::TonexTuner, out, |_, _| {});
         }
@@ -333,7 +333,7 @@ fn status_text(
         Some(if short {
             "Offline".into()
         } else {
-            "Connect pedal to tune".into()
+            "Connect Pi to tune".into()
         })
     } else if !active || !locked {
         None

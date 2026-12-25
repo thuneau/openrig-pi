@@ -115,7 +115,11 @@ impl CoreShell {
 
     /// Opens the Support & About modal (and triggers a background shout-outs refresh).
     pub fn open_support(&mut self, ctx: &egui::Context) {
-        self.support.open_modal(ctx.clone());
+        if self.meta.based_on.is_some() {
+            self.support.open_about();
+        } else {
+            self.support.open_modal(ctx.clone());
+        }
     }
 
     /// Renders the OpenRig top-bar brand badge (`● OpenRig <subtitle>`) + heart button.
@@ -144,7 +148,7 @@ impl CoreShell {
         }
         ui.label(brand);
         status_extra(ui);
-        if support_view::top_bar_heart_button(ui, self.support.open) {
+        if self.meta.based_on.is_none() && support_view::top_bar_heart_button(ui, self.support.open) {
             self.open_support(ctx);
         }
     }
@@ -302,14 +306,26 @@ impl CoreShell {
     /// `by askit.fun`, then `Updates` to its left (in a right-to-left layout).
     fn footer_links_rtl(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let update_status = self.updater.status();
-        ui.hyperlink_to(
-            RichText::new("by askit.fun")
-                .size(11.5)
-                .strong()
-                .color(theme::CYAN),
-            "https://askit.fun",
-        )
-        .on_hover_text("Visit askit.fun");
+        if self.meta.based_on.is_some() {
+            if crate::widgets::action_link(ui, RichText::new("About").size(11.5), theme::CYAN)
+                .on_hover_text("Version, credits and licenses")
+                .clicked()
+            {
+                self.support.open_about();
+            }
+        } else {
+            ui.hyperlink_to(
+                RichText::new("by askit.fun")
+                    .size(11.5)
+                    .strong()
+                    .color(theme::CYAN),
+                "https://askit.fun",
+            )
+            .on_hover_text("Visit askit.fun");
+        }
+        if self.meta.based_on.is_some() {
+            return; // the original project's releases aren't for this app
+        }
         ui.separator();
         let (upd_lbl, upd_col) = match &update_status {
             #[cfg(not(target_os = "android"))]
@@ -341,7 +357,7 @@ impl CoreShell {
 
     /// Renders the one-time sidebar Welcome card if not yet dismissed.
     pub fn show_welcome_card(&mut self, ui: &mut egui::Ui) {
-        if self.support.prompt_seen() {
+        if self.meta.based_on.is_some() || self.support.prompt_seen() {
             return;
         }
         if let Some(act) = support_view::show_welcome_card(ui, &self.meta) {

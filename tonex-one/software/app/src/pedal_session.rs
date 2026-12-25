@@ -162,14 +162,14 @@ impl PedalSession {
             PresetNameStatus::FlashFailed => {
                 self.names[i] = None;
                 Some(format!(
-                    "The pedal couldn't save the name of preset {} to its flash. The preset itself is unchanged; save it again to retry.",
+                    "The Pi couldn't save the name of preset {} to its flash. The preset itself is unchanged; save it again to retry.",
                     i + 1
                 ))
             }
             PresetNameStatus::Other(code) => {
                 self.names[i] = None;
                 self.log_once(proto::REPLY_PRESET_NAME_ACK, code)
-                    .then(|| eprintln!("ToneX: preset name for slot {} not stored (status {code})", i + 1));
+                    .then(|| eprintln!("Pi: preset name for slot {} not stored (status {code})", i + 1));
                 None
             }
         }
@@ -208,13 +208,13 @@ impl PedalSession {
             // done, never shown as an error (the preset itself was saved).
             self.drop_pending(code == PedalErrorCode::Busy);
         }
-        let log = self.log_once(cmd, code.wire()).then(|| format!("ToneX refused command 0x{cmd:02X}: {}", code_text(code)));
+        let log = self.log_once(cmd, code.wire()).then(|| format!("Pi refused command 0x{cmd:02X}: {}", code_text(code)));
         let user_error = match (code, user_action(cmd)) {
             (PedalErrorCode::NotAllowed, Some(action)) => Some(format!(
-                "The pedal refused {action}: it didn't count this connection as its editor. OpenRig has registered again; please try once more."
+                "The Pi refused {action}: it didn't count this connection as its editor. OpenRig has registered again; please try once more."
             )),
             (PedalErrorCode::Busy, Some(action)) => {
-                Some(format!("The pedal is busy with a firmware install or backup, so {action} didn't happen. Try again once it's done."))
+                Some(format!("The Pi is busy with a firmware install or backup, so {action} didn't happen. Try again once it's done."))
             }
             _ => None,
         };
@@ -355,7 +355,7 @@ mod tests {
     fn refusals_are_logged_once_and_shown_when_a_user_action_failed() {
         let mut s = ready();
         let first = s.on_error(0x20, PedalErrorCode::NotAllowed);
-        assert_eq!(first.log.as_deref(), Some("ToneX refused command 0x20: not allowed in this session's role"));
+        assert_eq!(first.log.as_deref(), Some("Pi refused command 0x20: not allowed in this session's role"));
         assert!(first.user_error.as_deref().is_some_and(|e| e.contains("saving the preset")));
         let again = s.on_error(0x20, PedalErrorCode::NotAllowed);
         assert_eq!(again.log, None, "once per (cmd, code)");

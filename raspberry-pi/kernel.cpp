@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.12.1"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.13.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -404,6 +404,7 @@ static_assert(sizeof site<8192,"dashboard too large");
 
 #include "link.h"
 #include "network.h"
+#include "controller.h"
 
 #ifdef RIG_SELFTEST // test/selftest.sh: emulated Pi, no USB. Core 0 plays the USB side.
 #include "engine/test/selftest.h"
@@ -470,6 +471,7 @@ TShutdownMode CKernel::Run ()
 			auto k=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
 			if(k && k!=keyboard) k->RegisterKeyStatusHandlerRaw(Keys);
 			keyboard=k;
+			Controller::Update();
 		}
 		Net::Choose();
 		static unsigned held=0; // a save under way finishes first
@@ -542,7 +544,7 @@ TShutdownMode CKernel::Run ()
 			"%s%s\033[K\n"
 			"OpenRig app  %s  %s\033[K\n"
 			"Network: %s   WiFi: %s %s\033[K\n"
-			"Presets: %s\033[K\n"
+			"Presets: %s   MIDI: %s\033[K\n"
 			"%s%s\033[K",
 			Version,Remote::trial?"TRIAL":"BASE",!pi_par_wanted()?"1":shared?"1 and 2, sharing the captures":"1 and 2",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
@@ -551,7 +553,7 @@ TShutdownMode CKernel::Run ()
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),Load(audio.between),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
 			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",
-			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state,
+			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state,Controller::name[0]?Controller::name:"none",
 			Remote::Code()[0]?"PAIRING CODE FOR THE APP: ":"",Remote::Code());
 		m_Screen.Write((const char*)page,page.GetLength());
 	}

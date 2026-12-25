@@ -284,7 +284,7 @@ pub fn import_bundle(path: &Path) -> Result<(BundlePayload, usize)> {
 fn import_bundle_into(path: &Path, out_dir: &Path) -> Result<(BundlePayload, usize)> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut bundle: TonexBundle =
-        serde_json::from_str(&text).with_context(|| format!("parsing {} as ToneX bundle", path.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("parsing {} as Pi bundle", path.display()))?;
     if bundle.format != BUNDLE_FORMAT {
         bail!("Unrecognized bundle format \"{}\"", bundle.format);
     }

@@ -148,12 +148,58 @@ static int pedal_only(uint8_t c) {
            (c >= 0x40u && c <= 0x4Au) || c == 0x51u || c == 0x7Fu;
 }
 
+/* ---- a controller on the Pi's USB ports ---- */
+static uint8_t  g_ctl[256][3];
+static uint32_t g_ctl_w, g_ctl_r;
+static const char *g_ctl_name = "";
+static uint32_t g_ctl_named;     /* times the name changed... */
+static uint32_t g_ctl_told = ~0u; /* ...and what the app knows */
+static uint32_t g_ctl_learn;     /* the app is learning: 100 Hz ticks left in which nothing runs */
+
+void pi_controller_put(const uint8_t *m, uint32_t n) {
+    uint32_t w = g_ctl_w;
+    if (n < 2u || n > 3u || m[0] < 0x80u || m[0] >= 0xF0u || w - LD(g_ctl_r) >= 256u) return;
+    g_ctl[w % 256u][0] = m[0];
+    g_ctl[w % 256u][1] = m[1] & 0x7Fu;
+    g_ctl[w % 256u][2] = n > 2u ? m[2] & 0x7Fu : 0u;
+    ST(g_ctl_w, w + 1u);
+}
+void pi_controller_name(const char *name) {
+    __atomic_store_n(&g_ctl_name, name, __ATOMIC_RELEASE);
+    ST(g_ctl_named, LD(g_ctl_named) + 1u);
+}
+/* 5D 04 <status, bit 7 left out> <data 1> <data 2>: what the controller sent.
+ * 5D 05 <name>: which controllers there are, "" for none. */
+static int controller_step(void) {
+    const int app = g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR;
+    if (app && g_ctl_told != LD(g_ctl_named)) {
+        g_ctl_told = LD(g_ctl_named);
+        const char *name = __atomic_load_n(&g_ctl_name, __ATOMIC_ACQUIRE);
+        uint8_t m[72] = { 0xF0, 0x7D, 0x4E, 0x32, 0x5D, 5 };
+        int n = 6;
+        while (*name && n < 70) m[n++] = (uint8_t)*name++ & 0x7Fu;
+        m[n++] = 0xF7;
+        usb_midi_send_sysex(m, n);
+    }
+    uint32_t r = g_ctl_r;
+    if (r == LD(g_ctl_w)) return 0;
+    const uint8_t b0 = g_ctl[r % 256u][0], b1 = g_ctl[r % 256u][1], b2 = g_ctl[r % 256u][2];
+    ST(g_ctl_r, r + 1u);
+    if (app) {
+        const uint8_t m[10] = { 0xF0, 0x7D, 0x4E, 0x32, 0x5D, 4, (uint8_t)(b0 & 0x7Fu), b1, b2, 0xF7 };
+        usb_midi_send_sysex(m, 10);
+    }
+    if (!(app && g_ctl_learn)) on_controller_midi((uint8_t)(b0 >> 4), b0, b1, b2);
+    return 1;
+}
+
 /* ---- messages in ---- */
 /* Commands only a Pi knows, under 0x5D (free in proto_gate, so a pedal answers "unknown"):
  *   5D 00                                   what this Pi can do -> 5D 00 <version> <blocks> <per-type> <flags>
  *   5D 01 <offset 3x7 bits> <7-bit groups>  a piece of A2-Full weights
  *   5D 02 <crc32 5x7 bits>                  the pieces make this capture -> 5D 02 <0 stored, 1 bad, 2 no room>
  *   5D 03 <crc32 5x7 bits>                  is it here already? -> 5D 03 <0 yes, 1 no>
+ *   5D 06 <1 or 0>                          the app is learning a control: what it plays must not run
  * An A2-Full capture is stored first, then loaded like any other: the app sends its handle
  * (pi_nam_full.h) through the ordinary upload. */
 #define PI_CMD 0x5Du
@@ -173,6 +219,8 @@ static void pi_command(const uint8_t *p, int n) {
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);
+    } else if (p[0] == 6u && n >= 2) {
+        g_ctl_learn = p[1] ? 3000u : 0u;
     } else if (p[0] == 1u && n >= 5) {
         uint32_t off = (uint32_t)p[1] | ((uint32_t)p[2] << 7) | ((uint32_t)p[3] << 14);
         uint8_t raw[280];
@@ -221,9 +269,12 @@ int pi_main_poll(void) {
         g_stats.configured = 0u;
         proto_session_watch(&g_proto, 0u, ++g_stats.bus_resets);
         g_tx_mark = g_tx_w;
+        g_ctl_told = ~0u;
+        g_ctl_learn = 0u;
         ST(g_tx_session, s);
     }
     g_stats.configured = open;
+    if (controller_step()) return 1;
     uint32_t r = g_rx_r, w = LD(g_rx_w), start = r;
     while (r != w) {
         uint8_t b = g_rx[r++ % RX_SIZE];
@@ -263,6 +314,7 @@ int pi_main_init(void) {
 void pi_main_tick(void) {
     uint32_t t = ++g_ui_tick;
     dsp_state_t *st = dsp_state();
+    if (g_ctl_learn) g_ctl_learn--;
     midi_press_tick(t);
     tempo_tick();
     spectrum_check_timeout(t);

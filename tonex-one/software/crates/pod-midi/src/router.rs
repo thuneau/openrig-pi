@@ -839,9 +839,9 @@ mod tests {
             assert!(!t.is_continuous());
             assert!(t.is_key_mappable());
         }
-        assert_eq!(prev.label(), "ToneX previous bank");
-        assert_eq!(next.label(), "ToneX next bank");
-        assert_eq!(bank3.label(), "ToneX Bank 03");
+        assert_eq!(prev.label(), "Previous bank");
+        assert_eq!(next.label(), "Next bank");
+        assert_eq!(bank3.label(), "Bank 03");
 
         assert_eq!(press_action(&prev), Some(TonexAction::StepBank { forward: false }));
         assert_eq!(press_action(&next), Some(TonexAction::StepBank { forward: true }));

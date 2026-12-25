@@ -139,6 +139,9 @@ pub enum Footswitch {
 }
 
 pub fn footswitch(tonex: &TonexManager) -> Footswitch {
+    if crate::window_pedal::is_pi() {
+        return Footswitch::Stomp; // no footswitch of its own: previous, bypass, next
+    }
     match tonex.stomp_mode {
         0 => Footswitch::AB,
         1 => Footswitch::Stomp,
@@ -276,7 +279,7 @@ fn preset_unsaved_tooltip(ctx: &egui::Context, tonex: &TonexManager) -> String {
     push_node("Merge".to_owned(), openrig_core::rig::NodeId::Merge);
     push_node("Output".to_owned(), openrig_core::rig::NodeId::Output);
     if lines.is_empty() {
-        "Unsaved preset changes (not saved on pedal yet)".to_owned()
+        "Unsaved preset changes (not saved on the Pi yet)".to_owned()
     } else {
         format!("Unsaved preset changes:\n{}", lines.join("\n"))
     }
@@ -348,13 +351,13 @@ pub fn dismiss_top_layer(ctx: &egui::Context) -> bool {
 
 pub fn preset_save_blocker(tonex: &TonexManager) -> Option<&'static str> {
     if !tonex.is_connected() {
-        Some("Connect the pedal to save this preset")
+        Some("Connect the Pi to save this preset")
     } else if tonex.ram_only_board() {
-        Some("Saving is unavailable on a RAM-only pedal")
+        Some("Saving is unavailable on a RAM-only Pi")
     } else if tonex.pedal_pull_progress().is_some() {
-        Some("Waiting for pedal backup/pull to finish")
+        Some("Waiting for Pi backup/pull to finish")
     } else if !tonex.is_active_setlist_on_pedal() {
-        Some("Select the setlist playing on the pedal to save this preset")
+        Some("Select the setlist playing on the Pi to save this preset")
     } else {
         None
     }
@@ -414,9 +417,9 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
                 }
                 if connected && !tonex.is_active_setlist_on_pedal() {
                     let playing = if unknown {
-                        "Pedal setlist unknown".to_owned()
+                        "Pi setlist unknown".to_owned()
                     } else {
-                        format!("Pedal plays {}", tonex.setlists[setlist].name)
+                        format!("Pi plays {}", tonex.setlists[setlist].name)
                     };
                     let label = fit_galley(ui, &playing, m.pill_font, theme::WARN, ui.max_rect().width().min(300.0));
                     ui.label(label).on_hover_text(playing);
@@ -424,12 +427,14 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
                 if tonex.bypass {
                     pill(ui, "BYPASS", theme::WARN, m.pill_font);
                 }
-                pill(
-                    ui,
-                    if compact_pills { &mode_short } else { &mode },
-                    theme::MUTED,
-                    m.pill_font,
-                );
+                if !crate::window_pedal::is_pi() {
+                    pill(
+                        ui,
+                        if compact_pills { &mode_short } else { &mode },
+                        theme::MUTED,
+                        m.pill_font,
+                    );
+                }
                 if tonex.is_slot_dirty(slot) {
                     pill(ui, "Preset *", UNSAVED, m.pill_font)
                         .on_hover_text(format!("{}\n{save_hint}", preset_unsaved_tooltip(ctx, tonex)));
@@ -668,7 +673,7 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
                         .add_enabled(
                             tonex.pedal_pull_progress().is_none(),
                             egui::Button::new(
-                                RichText::new("Push to Pedal")
+                                RichText::new("Push to Pi")
                                     .size(m.pill_font)
                                     .strong()
                                     .color(Color32::BLACK),
@@ -677,8 +682,8 @@ pub fn show(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
                             .min_size(vec2(0.0, m.top_btn_h))
                             .corner_radius(pill_radius),
                         )
-                        .on_hover_text("Push the selected setlist to pedal slots")
-                        .on_disabled_hover_text("Waiting for pedal backup/pull to finish")
+                        .on_hover_text("Push the selected setlist to the Pi slots")
+                        .on_disabled_hover_text("Waiting for Pi backup/pull to finish")
                         .clicked()
                 {
                     out.push(Intent::Tonex(TonexIntent::PushAllSaved));
@@ -2612,7 +2617,7 @@ mod tests {
             "Tuner Strip",
             "Signal Flow",
             "Amp & Cab Info",
-            "Pedal Quick Knobs",
+            "Quick Knobs",
             "Effect Switches",
             "Notes (N)",
             "Footswitch Bar",
@@ -2875,8 +2880,8 @@ mod tests {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("openrig_layout"), lay));
                 show(ctx, &m, &mut Vec::new());
             });
-            for label in ["Save Preset", "Preset *", "Save Layout *", "Layout *", "Push to Pedal",
-                          "Pedal plays Arena Tour", "Revert Layout", "42"] {
+            for label in ["Save Preset", "Preset *", "Save Layout *", "Layout *", "Push to Pi",
+                          "Pi plays Arena Tour", "Revert Layout", "42"] {
                 assert!(frame.shapes.iter().any(|cs| {
                     matches!(&cs.shape, egui::Shape::Text(t) if t.galley.text().contains(label))
                 }), "missing {label} at {width}");

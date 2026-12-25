@@ -166,7 +166,7 @@ pub fn report_text(
     // A pedal whose firmware doesn't read its LEDs (the TONEX Pedal) reports zeros.
     let has_fingerprint = (0..4).any(|i| w(43 + i) != 0);
     if !has_fingerprint {
-        s += &format!("LED fingerprint: not read on this pedal\n");
+        s += &format!("LED fingerprint: not read on this Pi\n");
     }
     for (i, name) in ["BASS red", "ALT red", "ALT green", "ALT blue"].iter().enumerate().filter(|_| has_fingerprint) {
         let (a, b) = led(i);
@@ -236,7 +236,7 @@ mod tests {
         let mut z = w.clone();
         z[46] = 0;
         let t = report_text(&z, "ToneX Pedal", "v1.3.74-pedal.8", None, None);
-        assert!(t.contains("LED fingerprint: not read on this pedal\n") && !t.contains("ALT blue"));
+        assert!(t.contains("LED fingerprint: not read on this Pi\n") && !t.contains("ALT blue"));
         assert!(!t.contains("ALT colours at power-up"), "a 47-word report (v1.3.75) has no detection");
         let mut d = w.clone();
         d.push(1);

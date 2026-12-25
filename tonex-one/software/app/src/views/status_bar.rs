@@ -116,7 +116,7 @@ pub fn show(
                             if crate::window_pedal::is_pi() {
                                 format!("{pedal} not connected")
                             } else {
-                                format!("{pedal} not connected (plug in via USB-C)")
+                                format!("{pedal} not connected")
                             }
                         }
                     });

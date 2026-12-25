@@ -429,7 +429,7 @@ pub fn show_delay_cap_popup(ctx: &egui::Context, tonex: &TonexManager, out: &mut
         ui.set_width(adaptive::dialog_width(ui.ctx(), 470.0));
         ui.heading(RichText::new("Two delays on: 435 ms of delay memory in all").color(theme::WARN));
         ui.add_space(6.0);
-        ui.label("The two delays share the pedal's 435 ms of delay memory, and together they're set longer. To fit:");
+        ui.label("The two delays share the Pi's 435 ms of delay memory, and together they're set longer. To fit:");
         ui.add_space(4.0);
         for &(b, ms, p0) in &p.long {
             let sub = fx_sub_model(b, tonex.fx[b].model);
@@ -471,8 +471,7 @@ pub fn show_cpu_warn_popup(ctx: &egui::Context, tonex: &mut TonexManager) {
         ui.heading(RichText::new(format!("⚠ High {pedal} DSP CPU ({}%)", tonex.cpu_pct)).color(theme::ERR));
         ui.add_space(6.0);
         ui.label(format!(
-            "{pedal} processes audio in 0.25 ms real-time blocks at 600 MHz. \
-             Up to ~90-92% CPU is completely safe, but pushing past ~95% can cause occasional audio crackles or dropouts.",
+            "Up to ~90-92% CPU is completely safe, but pushing past ~95% can cause occasional audio crackles or dropouts.",
         ));
         ui.add_space(6.0);
         ui.label(
@@ -544,7 +543,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
             ui.horizontal(|ui| {
                 ui.set_width(panel_w);
                 ui.label(
-                    RichText::new("TONEX SETLISTS")
+                    RichText::new("SETLISTS")
                         .size(10.5)
                         .strong()
                         .color(theme::MUTED),
@@ -554,14 +553,14 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         let (badge_col, badge_txt, tip) = if on_pedal {
                             (
                                 theme::OK,
-                                "On pedal",
+                                "On the Pi",
                                 format!("This setlist is currently loaded on your connected {pedal}"),
                             )
                         } else {
                             (
                                 theme::WARN,
-                                "Not on pedal",
-                                format!("This setlist is only selected on PC. Click Push to Pedal to send it to {pedal}."),
+                                "Not on the Pi",
+                                format!("This setlist is only selected on PC. Click Push to Pi to send it to {pedal}."),
                             )
                         };
                         let _ = ui
@@ -664,7 +663,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                                 if connected {
                                     let pulling = tonex.pedal_pull_progress().is_some();
                                     if ui
-                                        .add_enabled(!pulling, egui::Button::new("Import all from pedal"))
+                                        .add_enabled(!pulling, egui::Button::new("Import all from the Pi"))
                                         .on_hover_text(format!("Imports all {total_slots_hdr} stored presets (captures, IRs, names, FX chains, per-type settings & MIDI map) into a new setlist without touching your existing setlists"))
                                         .clicked()
                                     {
@@ -672,7 +671,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                                         ui.memory_mut(|m| m.close_popup());
                                     }
                                     if ui
-                                        .add_enabled(!pulling, egui::Button::new("Resync to pedal"))
+                                        .add_enabled(!pulling, egui::Button::new("Resync to the Pi"))
                                         .on_hover_text(format!("Re-upload all saved captures & FX chains in this setlist to {pedal}"))
                                         .clicked()
                                     {
@@ -797,16 +796,16 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         ui.set_width(inner_w);
                         let head = match &other {
                             _ if !connected && crate::window_pedal::is_pi() => "Raspberry Pi not connected".to_string(),
-                            _ if !connected => "Pedal not connected".to_string(),
-                            Some((_, p_name)) => format!("Pedal plays \"{p_name}\""),
-                            None => "Not on the pedal yet".to_string(),
+                            _ if !connected => "Pi not connected".to_string(),
+                            Some((_, p_name)) => format!("Pi plays \"{p_name}\""),
+                            None => "Not on the Pi yet".to_string(),
                         };
                         ui.label(RichText::new(head).size(11.5).strong().color(theme::WARN));
                         ui.label(RichText::new(format!("You're viewing \"{viewing}\"")).size(11.0).color(theme::MUTED));
                         ui.add_space(5.0);
                         let pulling = tonex.pedal_pull_progress().is_some();
                         let push_btn = egui::Button::new(
-                            RichText::new(format!("Push \"{}\" to Pedal", short_name(&viewing, 18)))
+                            RichText::new(format!("Push \"{}\" to Pi", short_name(&viewing, 18)))
                                 .size(12.0)
                                 .strong()
                                 .color(Color32::from_rgb(10, 36, 18)),
@@ -816,7 +815,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         if ui
                             .add_enabled(connected && !pulling, push_btn)
                             .on_hover_text(format!("Uploads the presets of \"{viewing}\" (captures, IRs, FX chains) to {pedal}"))
-                            .on_disabled_hover_text("Connect the pedal by USB first")
+                            .on_disabled_hover_text("Connect the Pi by USB first")
                             .clicked()
                         {
                             out.push(Intent::Tonex(TonexIntent::PushAllSaved));
@@ -824,10 +823,10 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         // Push skips this setlist's empty slots: the pedal keeps what it has there.
                         let replaced = match &other {
                             _ if !connected && crate::window_pedal::is_pi() => "Connect to the Pi to push. Its presets are replaced by this setlist's.".to_string(),
-                            _ if !connected => "Connect the pedal by USB to push. Its presets are replaced by this setlist's; an empty slot here leaves the pedal's as it is.".to_string(),
+                            _ if !connected => "Connect the Pi by USB to push. Its presets are replaced by this setlist's; an empty slot here leaves the Pi's as it is.".to_string(),
                             _ if crate::window_pedal::is_pi() => "Replaces the presets on the Pi. A slot that is empty here is emptied there too, unless its preset is only on the Pi.".to_string(),
-                            Some((_, p_name)) => format!("Replaces the presets of \"{p_name}\" on the pedal; an empty slot here leaves the pedal's as it is."),
-                            None => "Replaces the presets on the pedal; an empty slot here leaves the pedal's as it is.".to_string(),
+                            Some((_, p_name)) => format!("Replaces the presets of \"{p_name}\" on the Pi; an empty slot here leaves the Pi's as it is."),
+                            None => "Replaces the presets on the Pi; an empty slot here leaves the Pi's as it is.".to_string(),
                         };
                         ui.label(RichText::new(replaced).size(10.5).color(theme::MUTED));
                         ui.add_space(2.0);
@@ -837,7 +836,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                                 .add_enabled_ui(!pulling, |ui| {
                                     openrig_core::widgets::action_link(
                                         ui,
-                                        RichText::new("Pull from Pedal").size(11.0),
+                                        RichText::new("Pull from Pi").size(11.0),
                                         theme::CYAN,
                                     )
                                 })
@@ -853,7 +852,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                                     RichText::new("Switch back").size(11.0),
                                     theme::CYAN,
                                 )
-                                .on_hover_text(format!("Back to \"{p_name}\", the setlist on the pedal"))
+                                .on_hover_text(format!("Back to \"{p_name}\", the setlist on the Pi"))
                                 .clicked()
                                 {
                                     out.push(Intent::Tonex(TonexIntent::SelectSetlist(p_idx)));
@@ -865,7 +864,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
 
             ui.add_space(10.0);
             let total_slots_sec = tonex.slot_count().min(tonex.presets().len());
-            section(ui, &format!("{total_slots_sec} Hardware Preset Slots"));
+            section(ui, &format!("{total_slots_sec} Preset Slots"));
             // Leave 14px on the right for the vertical scrollbar so rows sit cleanly beside it.
             let row_w = (panel_w - 14.0).max(120.0);
             let render_slots = |ui: &mut egui::Ui, tonex: &mut TonexManager, out: &mut Vec<Intent>, max_h: Option<f32>| {
@@ -1431,7 +1430,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                             if tonex.is_connected() {
                                 let busy = tonex.pedal_pull_progress().is_some();
                                 if ui
-                                    .add_enabled(!busy, egui::Button::new("Pull Slot from Pedal…"))
+                                    .add_enabled(!busy, egui::Button::new("Pull Slot from Pi…"))
                                     .on_hover_text(format!("Overwrite this preset slot with what is stored on {pedal} (including NAM capture & Cab IR)"))
                                     .clicked()
                                 {
@@ -1439,7 +1438,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                                     ui.close_menu();
                                 }
                                 if ui
-                                    .add_enabled(!busy, egui::Button::new("Push Slot to Pedal"))
+                                    .add_enabled(!busy, egui::Button::new("Push Slot to Pi"))
                                     .on_hover_text(format!("Send just this single preset (capture, IR & FX chain) to {pedal}"))
                                     .clicked()
                                 {
@@ -1453,7 +1452,7 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                             } else if !can_clear {
                                 clear.on_disabled_hover_text("This slot is already empty")
                             } else {
-                                clear.on_hover_text("Empty this slot in OpenRig and on the pedal: the footswitch skips it")
+                                clear.on_hover_text("Empty this slot in OpenRig and on the Pi: the footswitch skips it")
                             };
                             if clear.clicked() {
                                 out.push(Intent::Tonex(TonexIntent::AskClearSlot(s_u8)));
@@ -1507,14 +1506,14 @@ pub fn show_clear_slot_popup(ctx: &egui::Context, tonex: &TonexManager, out: &mu
         ui.add_space(6.0);
         let mut gone = vec!["its name, captures and IRs", "its effect settings"];
         if on_pedal && !old_fw {
-            gone.push("the preset on the pedal: the footswitch skips the slot");
+            gone.push("the preset on the Pi: the footswitch skips the slot");
         }
         for g in gone {
             ui.label(format!("  •  {g}"));
         }
         ui.add_space(6.0);
         let note = if old_fw {
-            "The pedal's firmware is older than v1.3.49: the preset stays on the pedal until another one goes in this slot."
+            "The Pi's firmware is older than v1.3.49: the preset stays on the Pi until another one goes in this slot."
         } else {
             "Your capture and IR files stay on your computer. Export the preset first to keep it."
         };
@@ -1717,7 +1716,7 @@ pub fn show_notes_dialog(ctx: &egui::Context, tonex: &mut TonexManager, out: &mu
         ui.set_width(adaptive::dialog_width(ui.ctx(), 460.0));
         ui.heading(format!("Notes · {title}"));
         ui.add_space(4.0);
-        ui.label(RichText::new("Song, cues, capo, which pickup… Shown in Stage view. Saved with the preset and its exports; nothing goes to the pedal.").size(11.5).color(theme::MUTED));
+        ui.label(RichText::new("Song, cues, capo, which pickup… Shown in Stage view. Saved with the preset and its exports; nothing goes to the Pi.").size(11.5).color(theme::MUTED));
         ui.add_space(6.0);
         // Only reached where there's no native prompt (desktop): there `TextField` is this `TextEdit`.
         let r = TextField::multiline(&mut draft)
@@ -1988,7 +1987,7 @@ pub fn show_workspace(
                         .color(theme::TEXT),
                     );
                     if ui
-                        .small_button("Import all from pedal")
+                        .small_button("Import all from the Pi")
                         .on_hover_text(format!("Imports all 16 presets (captures, IRs, names, FX chains, per-type settings & MIDI map) from {pedal} into OpenRig"))
                         .clicked()
                     {
@@ -2022,7 +2021,7 @@ pub fn show_workspace(
                     if ui
                         .add_enabled(
                             !pulling,
-                            egui::Button::new(RichText::new("Push to Pedal").size(11.5).strong().color(theme::WARN)),
+                            egui::Button::new(RichText::new("Push to Pi").size(11.5).strong().color(theme::WARN)),
                         )
                         .on_hover_text(format!("Upload all saved presets in this setlist to {pedal}"))
                         .clicked()
@@ -2054,7 +2053,7 @@ pub fn show_workspace(
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!(
-                            "Pedal slot {} differs from your saved PC preset",
+                            "Pi slot {} differs from your saved PC preset",
                             slot + 1
                         ))
                         .size(11.5)
@@ -2062,15 +2061,15 @@ pub fn show_workspace(
                         .color(theme::WARN),
                     );
                     if ui
-                        .small_button("Save Pedal → PC")
+                        .small_button("Save Pi → PC")
                         .on_hover_text(format!("Update this PC preset to match what is stored on {pedal}"))
                         .clicked()
                     {
                         out.push(Intent::Tonex(TonexIntent::AskPullSlotFromPedal(slot)));
                     }
                     if ui
-                        .small_button("Load PC → Pedal")
-                        .on_hover_text(format!("Send your saved PC preset to {pedal} (replaces pedal slot)"))
+                        .small_button("Load PC → Pi")
+                        .on_hover_text(format!("Send your saved PC preset to {pedal} (replaces Pi slot)"))
                         .clicked()
                     {
                         out.push(Intent::Tonex(TonexIntent::PushSlotToPedal(slot)));
@@ -2120,11 +2119,10 @@ pub fn show_workspace(
                         .size(11.5)
                         .color(if on && auto.writable { theme::OK } else { theme::MUTED });
                     let hover = if auto.writable {
-                        "Saves edits made on the pedal (its knobs, or a MIDI controller plugged into it) by \
-                         itself, once the knobs settle and you stop playing.\n\
-                         While OpenRig is connected, Save here works as usual and the pedal doesn't auto-save; \
+                        "Saves edits made with a MIDI controller on the Pi by \
+                         itself, once the controls settle and you stop playing.\n\
+                         While OpenRig is connected, Save here works as usual and the Pi doesn't auto-save; \
                          presets it saved on its own are taken in when OpenRig connects.\n\
-                         On the pedal: tap ALT 5 times (green = on, red = off).\n\
                          Right-click: Map Key / MIDI"
                             .to_owned()
                     } else {
@@ -2147,7 +2145,9 @@ pub fn show_workspace(
                     out.push(Intent::Tonex(TonexIntent::SetCc { cc: CC_TUNER, value: if tun_on { 0 } else { 127 } }));
                 }
                 midi_menu::attach(&tun_btn, Target::TonexTuner, midi, out);
-                pedal_lock_button(ui, tonex, midi, out);
+                if !crate::window_pedal::is_pi() {
+                    pedal_lock_button(ui, tonex, midi, out);
+                }
 
                 // A/B Tone Compare (kept together with its × exit button so they never split rows)
                 rig::toolbar::group(ui, |ui| {
@@ -2175,9 +2175,9 @@ pub fn show_workspace(
                 let tap_btn = ui
                     .add(egui::Button::new(RichText::new("Tap").strong().size(11.5).color(theme::TEXT)))
                     .on_hover_text(if tonex.pedal_fw().tempo() {
-                        "Tap rhythmically to set BPM for synced Delay / Mod 1 / Mod 2. The pedal keeps the tempo, and a MIDI button mapped to Tap works on the pedal alone · right-click: Map Key / MIDI"
+                        "Tap rhythmically to set BPM for synced Delay / Mod 1 / Mod 2. The Pi keeps the tempo, and a MIDI button mapped to Tap works on the Pi alone · right-click: Map Key / MIDI"
                     } else {
-                        "Tap rhythmically to set BPM for synced Delay / Mod 1 / Mod 2. Works only while OpenRig runs: update the pedal's firmware (v1.3.52) so the pedal keeps the tempo by itself · right-click: Map Key / MIDI"
+                        "Tap rhythmically to set BPM for synced Delay / Mod 1 / Mod 2. Works only while OpenRig runs: update the Pi's firmware (v1.3.52) so the Pi keeps the tempo by itself · right-click: Map Key / MIDI"
                     });
                 if tap_btn.clicked() {
                     out.push(Intent::Tonex(TonexIntent::TapTempo));
@@ -2189,8 +2189,8 @@ pub fn show_workspace(
                         beat_supported,
                         egui::Button::new(RichText::new("Beat 1").strong().size(11.5).color(theme::TEXT)),
                     )
-                    .on_hover_text("Reset the pedal's exact beat clock to Beat 1 (downbeat sync) for tempo-synced Tremolo and Slicer · right-click: Map Key / MIDI")
-                    .on_disabled_hover_text("Beat One needs a connected pedal on firmware v1.4.7 or newer.");
+                    .on_hover_text("Reset the Pi's exact beat clock to Beat 1 (downbeat sync) for tempo-synced Tremolo and Slicer · right-click: Map Key / MIDI")
+                    .on_disabled_hover_text("Beat One needs a Pi on version v1.4.7 or newer.");
                 if beat_btn.clicked() {
                     out.push(Intent::Tonex(TonexIntent::BeatOne));
                 }
@@ -2206,7 +2206,7 @@ pub fn show_workspace(
                     if openrig_core::widgets::choice_chip(
                         ui,
                         pedal_open,
-                        if pedal_open { "Pedal ▴" } else { "Pedal ▾" },
+                        if pedal_open { "Pi ▴" } else { "Pi ▾" },
                         theme::CYAN,
                     )
                     .clicked()
@@ -2218,7 +2218,8 @@ pub fn show_workspace(
 
             if pedal_rows {
             rig::toolbar::row(ui, |ui| {
-                if tonex.stomp_mode == 2 && tonex.ext_led_mode != 0 {
+                let pi = crate::window_pedal::is_pi();
+                if !pi && tonex.stomp_mode == 2 && tonex.ext_led_mode != 0 {
                     // Extended Cycle: pedal LEDs show the step's bank color & 4-LED pattern.
                     let (_, step_info) = slot_pedal_led_color(tonex, tonex.selected_slot);
                     if let Some((step, mask)) = step_info {
@@ -2242,7 +2243,7 @@ pub fn show_workspace(
                         let resp = ui
                             .interact(group, ui.id().with("cycle_step_leds"), Sense::click())
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text("Pedal LEDs follow the Extended Cycle bank color — click to configure Cycle Steps");
+                            .on_hover_text("Pi LEDs follow the Extended Cycle bank color — click to configure Cycle Steps");
                         if resp.clicked() {
                             tonex.show_hardware_drawer = true;
                             tonex.show_knob_drawer = false;
@@ -2270,11 +2271,12 @@ pub fn show_workspace(
                         preset_color_swatches(ui, tonex, out);
                     }
                 } else {
-                    openrig_core::widgets::choice_label(ui, "LED:");
+                    openrig_core::widgets::choice_label(ui, if pi { "Color:" } else { "LED:" });
                     preset_color_swatches(ui, tonex, out);
                 }
 
                 ui.separator();
+                if !pi {
                 let mode_summary = match tonex.stomp_mode {
                     0 => format!("Footswitch: A/B ({:02}↔{:02})", tonex.ab_slot_a + 1, tonex.ab_slot_b + 1),
                     1 => "Footswitch: Stomp Bypass".into(),
@@ -2298,6 +2300,7 @@ pub fn show_workspace(
                     }
                 }
                 knob_menu::toolbar_button(ui, tonex);
+                }
                 if tonex.fw_ver.is_none_or(|v| v >= (1, 3, 20)) {
                     let arrow = if tonex.show_looper_drawer { "▴" } else { "▾" };
                     let (label, col) = looper_fold_label(tonex, arrow);
@@ -2329,8 +2332,8 @@ pub fn show_workspace(
                 ui.separator();
                 ui.add_space(4.0);
                 for line in [
-                    "On the pedal: hold ALT and tap the stomp switch to change the footswitch mode. The white light shows the mode, like the dots below.",
-                    "With a controller plugged into the pedal, holding ALT also binds the controller button you press to the current preset.",
+                    "On the Pi: hold ALT and tap the stomp switch to change the footswitch mode. The white light shows the mode, like the dots below.",
+                    "With a controller plugged into the Pi, holding ALT also binds the controller button you press to the current preset.",
                 ] {
                     ui.label(RichText::new(line).size(11.0).color(theme::MUTED));
                 }
@@ -2420,7 +2423,7 @@ pub fn show_workspace(
                     chip_value(ui, &mut hold_choice, 0, "Tuner", theme::CYAN)
                         .on_hover_text("Hold stomp 3 seconds -> Chromatic Tuner");
                     chip_value(ui, &mut hold_choice, 1, "Bypass", theme::CYAN)
-                        .on_hover_text("Hold stomp 3 seconds -> Toggle Bypass (kept on the pedal)");
+                        .on_hover_text("Hold stomp 3 seconds -> Toggle Bypass (kept on the Pi)");
                     chip_value(ui, &mut hold_choice, 2, "Off", theme::CYAN)
                         .on_hover_text("Disable 3-second stomp hold action");
                     if hold_choice != hc_prev {
@@ -2460,7 +2463,7 @@ pub fn show_workspace(
                 show_v16_footswitch_controls(ui, tonex, out);
             }
 
-            if pedal_rows && tonex.show_knob_drawer {
+            if pedal_rows && tonex.show_knob_drawer && !crate::window_pedal::is_pi() {
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -2485,7 +2488,7 @@ pub fn show_workspace(
         rig::toolbar::high_load_banner(
             ui,
             &format!(
-                "⚠ High DSP CPU ({}%): approaching {pedal}'s 0.25 ms real-time budget - audio may crackle/drop out above ~95%. Bypass an effect or disable NAM 2 for more headroom.",
+                "⚠ High DSP CPU ({}%): approaching the limit of {pedal} - audio may crackle/drop out above ~95%. Bypass an effect or disable NAM 2 for more headroom.",
                 tonex.cpu_pct
             ),
         );
@@ -3172,20 +3175,20 @@ pub(super) fn looper_fold_label(tonex: &TonexManager, arrow: &str) -> (String, C
 fn autosave_unavailable_hover(tonex: &TonexManager) -> String {
     let ways = if tonex.openrig_installed() {
         "To use it, go back to the installed OpenRig (Firmware window, Step 1: \"Back to the installed \
-         OpenRig\", or unplug the pedal and plug it back in), or install this version (Step 3)."
+         OpenRig\", or unplug the Pi and plug it back in), or install this version (Step 3)."
     } else {
-        "To use it, install OpenRig on the pedal (Firmware window, Step 3)."
+        "To use it, install OpenRig on the Pi (Firmware window, Step 3)."
     };
     format!(
         "Auto-save isn't available while OpenRig runs from RAM (a Step 1 test): firmware in RAM never \
-         writes to the pedal's memory, so the pedal can't save presets by itself.\n{ways}\n\
-         Right-click: Map Key / MIDI (the mapping works once OpenRig runs from the pedal's memory)"
+         writes to the Pi's memory, so the Pi can't save presets by itself.\n{ways}\n\
+         Right-click: Map Key / MIDI (the mapping works once OpenRig runs from the Pi's memory)"
     )
 }
 
 fn show_v16_footswitch_controls(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
     let v16 = tonex.supports_v16();
-    let tip = "Requires OpenRig firmware v1.4.0+ on the pedal.";
+    let tip = "Requires OpenRig firmware v1.4.0+ on the Pi.";
     const MODE_NAMES: [&str; 5] = ["A/B Dual", "Stomp", "Cycle", "Looper", "Board"];
     const HOLD_NAMES: [&str; 8] = [
         "Tuner",
@@ -3262,7 +3265,7 @@ fn show_v16_footswitch_controls(ui: &mut egui::Ui, tonex: &TonexManager, out: &m
 
 fn v16_flag_toggle(ui: &mut egui::Ui, tonex: &TonexManager, flag: u16, label: &str, help: &str, out: &mut Vec<Intent>) {
     let v16 = tonex.supports_v16();
-    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the pedal." };
+    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the Pi." };
     let mut on = tonex.v16_extras.flags & flag != 0;
     adaptive::row(ui, |ui| {
         if ui.available_width() >= 430.0 {
@@ -3288,7 +3291,7 @@ fn v16_out_vol_row(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, out: &mu
     let tip = if v16 {
         "Per-block output level trim (-18..+12 dB, default 0 dB)"
     } else {
-        "Requires OpenRig firmware v1.4.0+ on the pedal."
+        "Requires OpenRig firmware v1.4.0+ on the Pi."
     };
     let stored = tonex.v16_extras.fx_out_vol[blk].min(127);
     let mut val = if stored == 0 { 64 } else { stored };
@@ -3368,7 +3371,7 @@ fn v16_out_vol_row(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, out: &mu
 
 fn v16_ext_p0_row(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, label: &str, help: &str, fmt: impl Fn(u8) -> String, out: &mut Vec<Intent>) {
     let v16 = tonex.supports_v16();
-    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the pedal." };
+    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the Pi." };
     let mut params = tonex.v16_extras.fx_ext_p[blk];
     if params[0] == 0 {
         params[0] = 64;
@@ -3565,7 +3568,7 @@ fn v16_ext_p_slider(
         help,
         default_val,
         tonex.supports_v16(),
-        "Requires OpenRig firmware v1.4.0+ on the pedal.",
+        "Requires OpenRig firmware v1.4.0+ on the Pi.",
         fmt,
         out,
     );
@@ -3592,7 +3595,7 @@ fn v143_ext_p_slider(
         help,
         default_val,
         tonex.supports_v143(),
-        "Requires OpenRig firmware v1.4.3+ on the pedal.",
+        "Requires OpenRig firmware v1.4.3+ on the Pi.",
         fmt,
         out,
     );
@@ -3619,7 +3622,7 @@ fn v148_ext_p_slider(
         help,
         default_val,
         tonex.supports_v148(),
-        "Requires OpenRig firmware v1.4.8+ on the pedal.",
+        "Requires OpenRig firmware v1.4.8+ on the Pi.",
         fmt,
         out,
     );
@@ -3636,7 +3639,7 @@ fn v16_ext_p_chips(
     out: &mut Vec<Intent>,
 ) {
     let v16 = tonex.supports_v16();
-    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the pedal." };
+    let tip = if v16 { help } else { "Requires OpenRig firmware v1.4.0+ on the Pi." };
     let mut params = tonex.v16_extras.fx_ext_p[blk];
     let mut cur = params[idx];
     let prev = cur;
@@ -3678,7 +3681,7 @@ fn v16_ext_p_chips(
 
 fn show_looper_drawer(ui: &mut egui::Ui, tonex: &mut TonexManager, midi: Midi, out: &mut Vec<Intent>) {
     let v16 = tonex.supports_v16();
-    let tip = "Requires OpenRig firmware v1.4.0+ on the pedal.";
+    let tip = "Requires OpenRig firmware v1.4.0+ on the Pi.";
     ui.horizontal(|ui| {
         openrig_core::widgets::choice_label(ui, "Position:");
         let mut pos = tonex.v16_extras.looper_pos & 1;
@@ -3705,31 +3708,31 @@ fn show_looper_drawer(ui: &mut egui::Ui, tonex: &mut TonexManager, midi: Midi, o
             LoopTone::Db(12.0)
         } else {
             LoopTone::Unavailable(
-                "Bass / Mid / Treble for each loop need OpenRig firmware v1.3.41 or newer on the pedal (Firmware window: Step 1 tries it, Step 3 installs it).",
+                "Bass / Mid / Treble for each loop need OpenRig firmware v1.3.41 or newer on the Pi (Firmware window: Step 1 tries it, Step 3 installs it).",
             )
         },
         modes: if tonex.looper_has_modes() {
             LoopModes::Available
         } else {
             LoopModes::Unavailable(
-                "Reverse and Half speed need OpenRig firmware v1.3.46 or newer on the pedal (Firmware window: Step 1 tries it, Step 3 installs it).",
+                "Reverse and Half speed need OpenRig firmware v1.3.46 or newer on the Pi (Firmware window: Step 1 tries it, Step 3 installs it).",
             )
         },
     };
     let help = LooperHelp {
-        tap: "Like a stomp on this loop: an empty loop records, a recording loop closes and plays, a playing loop mutes, a muted one plays. On the pedal, tap ALT until this loop is selected, then stomp.",
+        tap: "Like a stomp on this loop: an empty loop records, a recording loop closes and plays, a playing loop mutes, a muted one plays. On the Pi, tap ALT until this loop is selected, then stomp.",
         stop_one: "Stops this loop and leaves the others running.",
-        clear_one: "Clears this loop. On the pedal, select it with ALT, hold the stomp for one second, then let go before three seconds (at three seconds the tuner opens instead).",
-        all_tap: "All loops at once. On the pedal, tap ALT past loop 3: one stomp stops every loop, the next starts them again together from the top, and the four knobs turn them all together. A double-tap on any loop also stops them all.",
-        all_clear: "Clears every loop. On the pedal, select All loops with ALT, then hold the stomp for one second and let go before three seconds.",
-        level: "Playback level for this loop. On the pedal in Looper mode, Volume sets the selected loop's (or all of them together).",
+        clear_one: "Clears this loop. On the Pi, select it with ALT, hold the stomp for one second, then let go before three seconds (at three seconds the tuner opens instead).",
+        all_tap: "All loops at once. On the Pi, tap ALT past loop 3: one stomp stops every loop, the next starts them again together from the top, and the four knobs turn them all together. A double-tap on any loop also stops them all.",
+        all_clear: "Clears every loop. On the Pi, select All loops with ALT, then hold the stomp for one second and let go before three seconds.",
+        level: "Playback level for this loop. On the Pi in Looper mode, Volume sets the selected loop's (or all of them together).",
         tone: [
-            "This loop's bass, -12 to +12 dB around 120 Hz. Changes its playback only, never the recording. On the pedal in Looper mode, the Bass knob sets the selected loop's.",
-            "This loop's mids, -12 to +12 dB around 800 Hz. Changes its playback only, never the recording. On the pedal in Looper mode, the Mid knob sets the selected loop's.",
-            "This loop's treble, -12 to +12 dB above 3.5 kHz. Changes its playback only, never the recording. On the pedal in Looper mode, the Treble knob sets the selected loop's.",
+            "This loop's bass, -12 to +12 dB around 120 Hz. Changes its playback only, never the recording. On the Pi in Looper mode, the Bass knob sets the selected loop's.",
+            "This loop's mids, -12 to +12 dB around 800 Hz. Changes its playback only, never the recording. On the Pi in Looper mode, the Mid knob sets the selected loop's.",
+            "This loop's treble, -12 to +12 dB above 3.5 kHz. Changes its playback only, never the recording. On the Pi in Looper mode, the Treble knob sets the selected loop's.",
         ],
-        reverse: "Plays this loop backwards, from where it is (switch it any time; the recording stays as it was). On the pedal in Looper mode, hold ALT and turn Bass down for reverse, up for forward (the selected loop, or all of them with All).",
-        half_speed: "Plays this loop at half speed: an octave down and twice as long. On the pedal in Looper mode, hold ALT and turn Mid down for half speed, up for normal speed.",
+        reverse: "Plays this loop backwards, from where it is (switch it any time; the recording stays as it was). On the Pi in Looper mode, hold ALT and turn Bass down for reverse, up for forward (the selected loop, or all of them with All).",
+        half_speed: "Plays this loop at half speed: an octave down and twice as long. On the Pi in Looper mode, hold ALT and turn Mid down for half speed, up for normal speed.",
         mapping: Some("Right-click: Map Key / MIDI"),
     };
     let decorate = &mut |w: LooperWidget, resp: &egui::Response| {
@@ -3795,11 +3798,11 @@ fn footswitch_mode_dots(ui: &mut egui::Ui, mode: usize) {
         }
     }
     let tip = match mode {
-        3 => "On the pedal, hold ALT: all three lights are white in Looper mode.".to_string(),
-        4 => "On the pedal, hold ALT: all three lights are off in Pedalboard mode.".to_string(),
+        3 => "On the Pi, hold ALT: all three lights are white in Looper mode.".to_string(),
+        4 => "On the Pi, hold ALT: all three lights are off in Pedalboard mode.".to_string(),
         _ => {
             let led = ["Bass", "Mid", "Treble"][mode.min(2)];
-            format!("On the pedal, hold ALT: the {led} light is white in this mode. Tap the stomp switch (ALT still held) to change mode.")
+            format!("On the Pi, hold ALT: the {led} light is white in this mode. Tap the stomp switch (ALT still held) to change mode.")
         }
     };
     resp.on_hover_text(tip);
@@ -3820,7 +3823,7 @@ fn pedal_light_dots(ui: &mut egui::Ui, mask: u8, col: Color32) {
 /// On firmware v1.3.45+ each block also shows the pedal lights that mark its place in the chain.
 fn show_pb_focus_picker(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
     let lights = tonex.fw_ver.is_none_or(|v| v >= pod_midi::tonex::PB_POSITION_LEDS_FW);
-    let note = if lights { " · under each: the pedal's lights for it" } else { "" };
+    let note = if lights { " · under each: the Pi's lights for it" } else { "" };
     ui.label(RichText::new(format!("Mode 5 Focused Block (knobs edit its 4 params){note}:")).size(11.5).color(theme::MUTED));
 
     /// One block of the chain: a button with the pedal's lights for its place under it.
@@ -3873,7 +3876,7 @@ fn show_pb_focus_picker(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<I
                 .collect::<Vec<_>>()
                 .join(" + ");
             let colour = PALETTE_NAMES[ci as usize].to_lowercase();
-            format!("{full_name} ({state}) · block {} in the chain: on the pedal {lit} light {colour} · Click to focus on Pedalboard Mode 5 knobs", pos + 1)
+            format!("{full_name} ({state}) · block {} in the chain: on the Pi {lit} light {colour} · Click to focus on Pedalboard Mode 5 knobs", pos + 1)
         } else {
             format!("{full_name} ({state}) · Click to focus on Pedalboard Mode 5 knobs")
         };
@@ -3961,7 +3964,7 @@ fn show_ext_cycle_config(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<
                                 if ok {
                                     r.on_hover_text(tip)
                                 } else {
-                                    r.on_disabled_hover_text(format!("{tip}\nNeeds pedal firmware v1.3.46 or newer (Firmware window)."))
+                                    r.on_disabled_hover_text(format!("{tip}\nNeeds Pi firmware v1.3.46 or newer (Firmware window)."))
                                 }
                             } else {
                                 r
@@ -4054,7 +4057,7 @@ fn show_ext_cycle_config(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<
                                     let step_tip = if slot_loaded {
                                         format!("Click to jump to Step {letter} (Slot {:02})", target_slot + 1)
                                     } else {
-                                        format!("Slot {:02} is not loaded in pedal RAM yet — click to load & activate", target_slot + 1)
+                                        format!("Slot {:02} is not loaded in Pi RAM yet — click to load & activate", target_slot + 1)
                                     };
                                     let letter_col = if led_mode != 0 { col } else { theme::TEXT };
                                     if ui
@@ -4262,7 +4265,9 @@ fn merge_inspector_card(
                 midi_menu::badge_published(ui, &Target::TonexSplitBlend);
                 midi_menu::attach_with(&br, Target::TonexSplitBlend, midi, out, |ui, out| {
                     knob_menu::menu_section(ui, KNOB_BLK_EXT as usize, KNOB_EXT_SPLIT_BLEND as usize, "A / B Blend", out);
-                    ui.separator();
+                    if !crate::window_pedal::is_pi() {
+                        ui.separator();
+                    }
                 });
             });
             adaptive::row(ui, |ui| {
@@ -4320,6 +4325,7 @@ fn input_inspector_card(
     let pedal = tonex.pedal_name();
     use crate::di_looper::{LooperMode, SAMPLE_RATE};
 
+    let pi = crate::window_pedal::is_pi();
     let di = tonex.di_looper.snapshot();
     let saved_riffs = tonex.di_looper.saved_riffs.clone();
     let color = match di.mode {
@@ -4339,20 +4345,22 @@ fn input_inspector_card(
                 ui.painter().rect_filled(bar, CornerRadius::same(3), color);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("INPUT · STAGE 0").size(10.0).color(theme::MUTED));
-                    ui.label(RichText::new("Guitar Input, Test Riff & DI Riff Looper").size(16.5).strong().color(theme::TEXT));
+                    ui.label(RichText::new(if pi { "Guitar Input & Test Riff" } else { "Guitar Input, Test Riff & DI Riff Looper" }).size(16.5).strong().color(theme::TEXT));
                 });
                 ui.add_space(16.0);
                 level_meter(ui, "Guitar In", in_peak, active);
             });
-            crate::mic_permission::note(ui, "record your DI");
+            if !pi {
+                crate::mic_permission::note(ui, "record your DI");
+            }
 
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 inline_label(ui, RichText::new("Input Source:").size(12.0).color(theme::MUTED));
                 let mut is_riff = tonex.test_riff;
                 let prev = is_riff;
-                chip_value(ui, &mut is_riff, false, "1/4\" Guitar Jack", theme::CYAN)
-                    .on_hover_text(format!("Process live guitar from {pedal}'s 1/4\" instrument input"));
+                chip_value(ui, &mut is_riff, false, if pi { "Guitar" } else { "1/4\" Guitar Jack" }, theme::CYAN)
+                    .on_hover_text(format!("Play the guitar on {pedal}'s audio interface"));
                 chip_value(ui, &mut is_riff, true, "Test Riff -> NAM", theme::CYAN)
                     .on_hover_text(format!("Feed built-in rock guitar DI riff straight into your {pedal} signal chain"));
                 if is_riff != prev {
@@ -4370,7 +4378,7 @@ fn input_inspector_card(
                 left_label(ui, 128.0, RichText::new("Input Trim").size(12.0));
                 let mut trim_r = ui
                     .add(rig::primary_slider(ui, &mut trim_cc, 0..=127).show_value(false))
-                    .on_hover_text("Global Guitar Input Trim (-15.0 to +15.0 dB · Dual-ADC HDR calibrated to +12.0 dBu at 0.0 dB · double-click: 0.0 dB)");
+                    .on_hover_text("Global Guitar Input Trim (-15.0 to +15.0 dB · double-click: 0.0 dB)");
                 rig::reset_on_double_click(ui, &mut trim_r, &mut trim_cc, 64);
                 apply_wheel_u8(ui, &mut trim_r, &mut trim_cc, 0..=127, 1);
                 let trim_fmt = |cc: u8| {
@@ -4382,12 +4390,6 @@ fn input_inspector_card(
                 if trim_cc != 64 && ui.small_button("0 dB").on_hover_text("Reset Input Trim to 0.0 dB").clicked() {
                     trim_cc = 64;
                 }
-                inline_label(
-                    ui,
-                    RichText::new("(Dual-ADC HDR · +12 dBu @ 0 dB)")
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
                 if trim_cc != t_prev {
                     out.push(Intent::Tonex(TonexIntent::SetCc { cc: CC_INPUT_TRIM, value: trim_cc }));
                 }
@@ -4399,6 +4401,10 @@ fn input_inspector_card(
                     .color(theme::MUTED),
             );
 
+            // The Pi has no pad of its own, and its app records nothing.
+            if pi {
+                return;
+            }
             ui.add_space(4.0);
             let pad_supported = tonex.pedal_fw().input_pad();
             let is_pedal = tonex.board == Some(pod_midi::tonex::Board::ToneXPedal);
@@ -4414,7 +4420,7 @@ fn input_inspector_card(
                 let resp = ui.add_enabled(pad_supported, egui::Button::new(btn_lbl));
                 if resp
                     .on_hover_text(hover)
-                    .on_disabled_hover_text("Input Pad needs a connected pedal on firmware v1.4.6 or newer.")
+                    .on_disabled_hover_text("Input Pad needs a Pi on version v1.4.6 or newer.")
                     .clicked()
                 {
                     let next = if tonex.input_pad { 0 } else { 127 };
@@ -4721,7 +4727,7 @@ fn show_env_trig_section(
     ui.add_space(6.0);
 
     let v144 = tonex.supports_v144();
-    let disabled_tip = "Requires OpenRig firmware v1.4.4+ on the pedal.";
+    let disabled_tip = "Requires OpenRig firmware v1.4.4+ on the Pi.";
     let mut cfg = tonex.v16_extras.env_trig;
     let prev = cfg;
     let saved = unsaved::saved_env_trig(ui.ctx(), &cfg);
@@ -5006,6 +5012,7 @@ fn output_inspector_card(
     midi: Midi,
     out: &mut Vec<Intent>,
 ) -> egui::Response {
+    let pi = crate::window_pedal::is_pi();
     let color = Color32::from_rgb(75, 215, 130);
     let selected = tonex.selected_node == TonexSelection::Output;
     let frame = card_frame(selected, color);
@@ -5021,7 +5028,7 @@ fn output_inspector_card(
                     card_title(ui, "Master Output & Routing", true, &unsaved::node_changes(ui.ctx(), tonex, NodeId::Output));
                 });
                 ui.add_space(16.0);
-                level_meter(ui, "ToneX Out", out_peak, active);
+                level_meter(ui, if pi { "Pi Out" } else { "Pi Out" }, out_peak, active);
             });
 
             ui.add_space(10.0);
@@ -5034,7 +5041,7 @@ fn output_inspector_card(
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(
-                            RichText::new("PEDAL OUTPUTS")
+                            RichText::new(if pi { "PI OUTPUT" } else { "PI OUTPUT" })
                                 .strong()
                                 .size(11.0)
                                 .color(color),
@@ -5092,7 +5099,7 @@ fn output_inspector_card(
                             inline_label(ui, RichText::new("Volume Mode:").size(12.0).color(theme::MUTED));
                             let mut follow = tonex.vol_follow_knob;
                             let f_prev = follow;
-                            chip_value(ui, &mut follow, true, "Follow Knob", theme::CYAN)
+                            chip_value(ui, &mut follow, true, if pi { "Same for all" } else { "Follow Knob" }, theme::CYAN)
                                 .on_hover_text("Keep current Master Volume level across preset switches");
                             chip_value(ui, &mut follow, false, "Per-Preset", theme::CYAN)
                                 .on_hover_text("Recall each preset's saved output volume on switch");
@@ -5104,6 +5111,7 @@ fn output_inspector_card(
                         ui.add_space(6.0);
                         cc_slider_fmt(ui, "Master Vol", CC_VOLUME, tonex.volume, |v| format!("{} % · {}", (u32::from(v) * 100) / 127, pod_midi::tonex::master_volume_label(v)), midi, out);
 
+                        if !pi {
                         let mut boost_cc = tonex.hp_boost_cc;
                         let b_prev = boost_cc;
                         let boost_fmt = |cc: u8| {
@@ -5132,6 +5140,8 @@ fn output_inspector_card(
                                 )
                                 .wrap(),
                             );
+                        }
+
                         }
 
                         ui.add_space(6.0);
@@ -5197,7 +5207,7 @@ fn output_inspector_card(
                         });
                         if !lim_supported {
                             ui.label(
-                                RichText::new("Needs pedal firmware v1.3.60: update the firmware for the global Output Limiter.")
+                                RichText::new("Needs Pi firmware v1.3.60: update the firmware for the global Output Limiter.")
                                     .size(11.0)
                                     .color(theme::WARN),
                             );
@@ -5224,8 +5234,10 @@ fn output_inspector_card(
             };
 
             show_pedal_col(ui, out);
-            ui.add_space(8.0);
-            show_alt_col(ui, out);
+            if !pi {
+                ui.add_space(8.0);
+                show_alt_col(ui, out);
+            }
         })
         .response;
 
@@ -5249,11 +5261,12 @@ fn out_short(m: OutMode) -> &'static str {
 /// mode, chosen on its own line under the output's modes so it doesn't read as another mode.
 fn show_output_modes(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
     let pedal = tonex.pedal_name();
+    let pi = crate::window_pedal::is_pi();
     let supported = tonex.pedal_fw().out_modes();
     let rows = [
         (Output::Usb, "USB to computer", format!("What your DAW records (Windows: \"{pedal} Line Out\")"),
          tonex_out::PARAM_OUT_USB, tonex_out::PARAM_OUT_USB_OWN),
-        (Output::Headphones, "Headphones / line out", "What you hear from the pedal's 1/4\" output".to_string(),
+        (Output::Headphones, if pi { "Output" } else { "Headphones / line out" }, "What the audio interface plays".to_string(),
          tonex_out::PARAM_OUT_HP, tonex_out::PARAM_OUT_HP_OWN),
     ];
     // A form: names in one column, every row's choices starting at one x, all on one centre line.
@@ -5263,6 +5276,9 @@ fn show_output_modes(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Inte
     let apply_w = ui.fonts(|f| APPLY.iter().map(|t| f.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.5), theme::MUTED).size().x).fold(0.0, f32::max));
     ui.add_enabled_ui(supported, |ui| {
         for (o, name, hint, p_mode, p_own) in rows {
+            if pi && o == Output::Usb {
+                continue;
+            }
             let cur = tonex.out_mode(o);
             let own = tonex_out::is_own(tonex.route_mode, o);
             openrig_core::widgets::form_row(ui, label_w, name, |ui| {
@@ -5277,7 +5293,7 @@ fn show_output_modes(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Inte
                     }
                 }
             });
-            let apply = APPLY[if o == Output::Usb { 0 } else { 1 }];
+            let apply = if pi { "Applies to:" } else { APPLY[if o == Output::Usb { 0 } else { 1 }] };
             openrig_core::widgets::form_row(ui, label_w, "", |ui| {
                 let h = ui.spacing().interact_size.y;
                 ui.add_sized(vec2(apply_w, h), egui::Label::new(RichText::new(apply).size(11.5).color(theme::MUTED)));
@@ -5289,12 +5305,12 @@ fn show_output_modes(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Inte
                     out.push(Intent::Tonex(TonexIntent::SetCc { cc: p_own, value: if own { 0 } else { 127 } }));
                 }
             });
-            if o == Output::Headphones {
+            if o == Output::Headphones && !pi {
                 let mut mix = tonex.hp_mix_usb;
                 openrig_core::widgets::form_row(ui, label_w, "", |ui| {
                     if ui
                         .checkbox(&mut mix, "Mix in computer playback")
-                        .on_hover_text("Hear what the computer plays (DAW, plugins, backing tracks) on the headphones / line out. A pedal setting, for every preset")
+                        .on_hover_text("Hear what the computer plays (DAW, plugins, backing tracks) on the headphones / line out. A Pi setting, for every preset")
                         .changed()
                     {
                         out.push(Intent::Tonex(TonexIntent::SetCc { cc: tonex_out::PARAM_HP_MIX, value: if mix { 127 } else { 0 } }));
@@ -5304,10 +5320,12 @@ fn show_output_modes(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Inte
         }
     });
     if !supported {
-        ui.label(RichText::new("Needs pedal firmware v1.3.51: update the firmware to choose these.").size(11.0).color(theme::WARN));
+        ui.label(RichText::new("Needs Pi firmware v1.3.51: update the firmware to choose these.").size(11.0).color(theme::WARN));
     }
-    ui.add_space(6.0);
-    show_usb_audio_format(ui, tonex, label_w, out);
+    if !pi {
+        ui.add_space(6.0);
+        show_usb_audio_format(ui, tonex, label_w, out);
+    }
 }
 
 const USB_AUDIO_LABEL: &str = "USB audio format";
@@ -5326,10 +5344,10 @@ fn show_usb_audio_format(ui: &mut egui::Ui, tonex: &TonexManager, label_w: f32, 
                 (UsbAudioMode::Uac2, "24-bit · High-Speed",
                  "USB Audio Class 2: 24-bit / 48 kHz over High-Speed USB. More headroom and a lower noise floor for recording and re-amping. No driver needed on Windows 10 / 11, macOS and Linux"),
                 (UsbAudioMode::Uac1, "16-bit · Compatibility",
-                 "USB Audio Class 1: 16-bit / 48 kHz over Full-Speed USB, the pedal's audio before firmware v1.3.53. For an older computer, host or hub that doesn't take USB Audio Class 2"),
+                 "USB Audio Class 1: 16-bit / 48 kHz over Full-Speed USB, the Pi's audio before firmware v1.3.53. For an older computer, host or hub that doesn't take USB Audio Class 2"),
             ];
             for (m, label, hint) in choices {
-                let tip = format!("{hint}. Switching reconnects the pedal (about 2 s); the computer sees it as a new audio device");
+                let tip = format!("{hint}. Switching reconnects the Pi (about 2 s); the computer sees it as a new audio device");
                 if openrig_core::widgets::choice_chip(ui, cur == Some(m), label, theme::CYAN)
                     .on_hover_text(tip)
                     .clicked()
@@ -5341,21 +5359,21 @@ fn show_usb_audio_format(ui: &mut egui::Ui, tonex: &TonexManager, label_w: f32, 
         });
     });
     let (text, color) = match report {
-        _ if !supported => ("Needs pedal firmware v1.3.53: update the firmware for 24-bit USB audio.".to_string(), theme::WARN),
+        _ if !supported => ("Needs Pi firmware v1.3.53: update the firmware for 24-bit USB audio.".to_string(), theme::WARN),
         None if !tonex.is_connected() => (format!("Connect {pedal} to view or change its USB audio format."), theme::MUTED),
-        None => ("Reading the pedal's USB audio setting…".to_string(), theme::MUTED),
+        None => ("Reading the Pi's USB audio setting…".to_string(), theme::MUTED),
         Some(r) => match (r.link, r.mode) {
             (UsbLink::Uac2, _) => ("Now: 24-bit / 48 kHz over High-Speed USB".to_string(), theme::OK),
             (UsbLink::Uac1, UsbAudioMode::Uac1) => ("Now: 16-bit / 48 kHz over Full-Speed USB".to_string(), theme::MUTED),
             (UsbLink::Uac1, UsbAudioMode::Uac2) if r.uac2_possible => (
-                "Now: 16-bit. This USB port or hub runs at Full-Speed only: plug the pedal into a USB 2.0 (or newer) port for 24-bit".to_string(),
+                "Now: 16-bit. This USB port or hub runs at Full-Speed only: plug the Pi into a USB 2.0 (or newer) port for 24-bit".to_string(),
                 theme::WARN,
             ),
             (UsbLink::Uac1, UsbAudioMode::Uac2) => (
-                "Now: 16-bit. The pedal's 24-bit USB code didn't load: power the pedal off and on, and reinstall the firmware if it stays".to_string(),
+                "Now: 16-bit. The Pi's 24-bit USB code didn't load: power the Pi off and on, and reinstall the firmware if it stays".to_string(),
                 theme::WARN,
             ),
-            (UsbLink::None, _) => ("The computer hasn't started the pedal's USB audio yet".to_string(), theme::MUTED),
+            (UsbLink::None, _) => ("The computer hasn't started the Pi's USB audio yet".to_string(), theme::MUTED),
         },
     };
     openrig_core::widgets::form_row(ui, label_w, "", |ui| {
@@ -5451,7 +5469,7 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
                     .or_else(|| (!n.name.is_empty()).then(|| n.name.clone()))
                     .unwrap_or_else(|| {
                         if tonex.is_connected() && tonex.nam1_ready {
-                            "Loaded on pedal".into()
+                            "Loaded on the Pi".into()
                         } else {
                             "Factory A2-Lite".into()
                         }
@@ -5466,7 +5484,7 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
                 if !n.name.is_empty() {
                     n.name
                 } else if tonex.nam2_ready {
-                    "Loaded on pedal".into()
+                    "Loaded on the Pi".into()
                 } else {
                     "NAM 2 / Amp 2".into()
                 }
@@ -5632,7 +5650,7 @@ fn block_inspector_card(
                         RichText::new(lock_lbl).size(11.0),
                         theme::WARN,
                     )
-                    .on_hover_text("Stomp Lock: keep this block's live ON/OFF state across preset switches (persisted on pedal)")
+                    .on_hover_text("Stomp Lock: keep this block's live ON/OFF state across preset switches (persisted on the Pi)")
                     .clicked()
                     {
                         out.push(Intent::Tonex(TonexIntent::ToggleStompLock(blk)));
@@ -6454,7 +6472,7 @@ fn block_inspector_card(
                             )
                             .on_hover_text(
                                 "Forces the feedback in while held, on the note you play; the Freeze trigger \
-                                 (a mapped key, a MIDI pedal, the pedal's MIDI mappings) does the same · right-click: Map Key or MIDI pedal",
+                                 (a mapped key, a MIDI pedal, the Pi's MIDI mappings) does the same · right-click: Map Key or MIDI pedal",
                             )
                             .on_disabled_hover_text(
                                 "Freeze is in Latch mode in this preset - switch Freeze to Momentary (or bypass it) to hold Feedbacker",
@@ -6955,7 +6973,7 @@ fn block_inspector_card(
                                                 let ir2_nm = if !tonex.live_cab_ir_name[1].is_empty() {
                                                     tonex.live_cab_ir_name[1].as_str()
                                                 } else if tonex.cab2_ir_ready {
-                                                    "Loaded on pedal"
+                                                    "Loaded on the Pi"
                                                 } else {
                                                     "None loaded"
                                                 };
@@ -7300,12 +7318,12 @@ fn block_inspector_card(
                         let slot = block_category_title(other);
                         let text = if fb.p[0] > max && plays + 0.5 < ms(fb.p[0]) {
                             format!(
-                                "Plays at {plays:.0} ms (set to {:.0} ms): the delay in the {slot} slot uses {o_ms:.0} ms of the pedal's 435 ms of delay memory.",
+                                "Plays at {plays:.0} ms (set to {:.0} ms): the delay in the {slot} slot uses {o_ms:.0} ms of the Pi's 435 ms of delay memory.",
                                 ms(fb.p[0])
                             )
                         } else {
                             format!(
-                                "Up to {:.0} ms here: the delay in the {slot} slot uses {o_ms:.0} ms of the pedal's 435 ms of delay memory. Shorten it to free more.",
+                                "Up to {:.0} ms here: the delay in the {slot} slot uses {o_ms:.0} ms of the Pi's 435 ms of delay memory. Shorten it to free more.",
                                 ms(max)
                             )
                         };
@@ -7433,7 +7451,7 @@ fn block_inspector_card(
                     let mut tone = tonex.fx_tone;
                     let prev_tone = tone;
                     if sub_m == 7 && !tonex.shimmer_plate_supported() {
-                        rig::note(ui, "The pedal's firmware plays this as Hall: update it to v1.3.71 or newer for Shimmer Plate.");
+                        rig::note(ui, "The Pi's firmware plays this as Hall: update it to v1.3.71 or newer for Shimmer Plate.");
                     }
                     if sub_m == 7 {
                         let saved_iv = unsaved::saved_fx_tone(ui.ctx()).map(|t| t.shimmer_interval());
@@ -8057,7 +8075,7 @@ fn tempo_sync_row(
     if current == TempoSubdiv::Sixteenth && !sixteenth {
         ui.label(
             RichText::new(format!(
-                "The pedal's firmware doesn't know 1/16 yet: it plays this block at its own Time / Rate. Update it to v{}.{}.{} (Firmware, Step 3).",
+                "The Pi's firmware doesn't know 1/16 yet: it plays this block at its own Time / Rate. Update it to v{}.{}.{} (Firmware, Step 3).",
                 pod_midi::tonex_tempo::SIXTEENTH_FW.0,
                 pod_midi::tonex_tempo::SIXTEENTH_FW.1,
                 pod_midi::tonex_tempo::SIXTEENTH_FW.2
@@ -8069,7 +8087,7 @@ fn tempo_sync_row(
     if !on_pedal && current != TempoSubdiv::Free {
         // The rule: what the app shows, the pedal does alone; an exception says so.
         ui.label(
-            RichText::new("Follows the tempo only while OpenRig runs: update the pedal's firmware (v1.3.52) to keep it on the pedal.")
+            RichText::new("Follows the tempo only while OpenRig runs: update the Pi's firmware (v1.3.52) to keep it on the Pi.")
                 .size(10.5)
                 .color(theme::WARN),
         );
@@ -8176,12 +8194,16 @@ fn fx_slider_limited(
             }
             midi_menu::attach_with_published(&r, fx_target.clone(), out, |ui, out| {
                 knob_menu::menu_section(ui, block, pidx, label, out);
-                ui.separator();
+                if !crate::window_pedal::is_pi() {
+                    ui.separator();
+                }
             });
             if let Some(lbl_r) = lbl_r_opt {
                 midi_menu::attach_with_published(&lbl_r, fx_target.clone(), out, |ui, out| {
                     knob_menu::menu_section(ui, block, pidx, label, out);
-                    ui.separator();
+                    if !crate::window_pedal::is_pi() {
+                        ui.separator();
+                    }
                 });
             }
         });
@@ -8228,7 +8250,9 @@ fn fx_slider_limited(
         for resp in [&r, &lbl_r] {
             midi_menu::attach_with_published(resp, fx_target.clone(), out, |ui, out| {
                 knob_menu::menu_section(ui, block, pidx, label, out);
-                ui.separator();
+                if !crate::window_pedal::is_pi() {
+                    ui.separator();
+                }
             });
         }
     });
@@ -8557,7 +8581,9 @@ fn cc_slider_fmt(
             midi_menu::attach_with(resp, Target::TonexParam { cc }, midi, out, |ui, out| {
                 if let Some((block, pidx)) = knob {
                     knob_menu::menu_section(ui, block, pidx, label, out);
-                    ui.separator();
+                    if !crate::window_pedal::is_pi() {
+                        ui.separator();
+                    }
                 }
             });
         }
@@ -8578,25 +8604,25 @@ fn pedal_lock_button(ui: &mut egui::Ui, tonex: &TonexManager, midi: Midi, out: &
     let is_pedal = tonex.board == Some(pod_midi::tonex::Board::ToneXPedal);
     let (what, others, touched, on_pedal) = if is_pedal {
         (
-            "the pedal's 5 knobs and the PARAMETER encoder do nothing",
+            "the Pi's 5 knobs and the PARAMETER encoder do nothing",
             "The footswitches work as usual",
             "A turned knob shows LOCKED on the display.",
-            "On the pedal: hold the PARAMETER push for 3 seconds to lock or unlock.",
+            "On the Pi: hold the PARAMETER push for 3 seconds to lock or unlock.",
         )
     } else if fw.knob_lock() {
         (
-            "the pedal's 4 knobs do nothing",
+            "the Pi's 4 knobs do nothing",
             "ALT and the footswitch work as usual",
-            "A turned knob blinks the pedal's lights red.",
-            "On the pedal: hold ALT for 3 seconds to lock or unlock (the lights blink red / green).",
+            "A turned knob blinks the Pi's lights red.",
+            "On the Pi: hold ALT for 3 seconds to lock or unlock (the lights blink red / green).",
         )
     } else {
         // v1.3.70-73: the same value is their "Knobs & ALT" level.
         (
-            "the pedal's 4 knobs and ALT do nothing",
+            "the Pi's 4 knobs and ALT do nothing",
             "The footswitch works as usual",
-            "A turned knob blinks the pedal's lights red.",
-            "On the pedal: hold ALT for 3 seconds to unlock. Firmware v1.3.74 or newer locks only the knobs, \
+            "A turned knob blinks the Pi's lights red.",
+            "On the Pi: hold ALT for 3 seconds to unlock. Firmware v1.3.74 or newer locks only the knobs, \
              and the same hold locks them too.",
         )
     };
@@ -8604,10 +8630,10 @@ fn pedal_lock_button(ui: &mut egui::Ui, tonex: &TonexManager, midi: Midi, out: &
         .add_enabled(fw.pedal_lock(), egui::Button::new(text))
         .on_hover_text(format!(
             "Knob lock: {what}, so a knob brushed with a foot changes nothing. {others}, \
-             and your MIDI controller and this app still change everything. {touched} The pedal keeps \
+             and your MIDI controller and this app still change everything. {touched} The Pi keeps \
              it across power cycles. {on_pedal} · right-click: Map Key / MIDI"
         ))
-        .on_disabled_hover_text("Knob lock needs pedal firmware v1.3.70 or newer.");
+        .on_disabled_hover_text("Knob lock needs Pi firmware v1.3.70 or newer.");
     if resp.clicked() {
         out.push(Intent::Tonex(TonexIntent::SetCc { cc: CC_PEDAL_LOCK, value: tonex.pedal_lock.flipped().value() }));
     }
@@ -8624,7 +8650,7 @@ fn show_pc_audio_section(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<
     let mut dual_cfg = tonex.audio.to_dual_rig_config();
     let telemetry = tonex.audio_telemetry();
     let labels = AudioPanelLabels {
-        rig_name: "ToneX",
+        rig_name: "Pi",
         id_salt: "tonex",
         left_mono_label: "Left (Wet) Centered",
         right_mono_label: "Right (Dry) Centered",
@@ -8740,10 +8766,10 @@ fn nam_capture_summary(tonex: &TonexManager, is_n1: bool) -> Option<String> {
         return Some(format!("Capture: {fname}"));
     }
     if !stored_name.is_empty() {
-        return Some(format!("Capture: {stored_name} (on pedal)"));
+        return Some(format!("Capture: {stored_name} (on the Pi)"));
     }
     if ready && is_n1 {
-        return Some("Capture loaded on pedal".into());
+        return Some("Capture loaded on the Pi".into());
     }
     None
 }
@@ -8786,12 +8812,12 @@ fn show_nam_capture_banner(
         } else if !stored_name.is_empty() {
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!("Capture: {stored_name} (on pedal)")).size(11.5).strong().color(theme::OK),
+                    RichText::new(format!("Capture: {stored_name} (on the Pi)")).size(11.5).strong().color(theme::OK),
                 )
                 .wrap(),
             );
         } else if ready {
-            let txt = if is_n1 { "Capture loaded on pedal" } else { "NAM 2 loaded in hardware RAM" };
+            let txt = if is_n1 { "Capture loaded on the Pi" } else { "NAM 2 loaded in hardware RAM" };
             inline_label(ui, RichText::new(txt).size(11.0).color(theme::OK));
         } else if is_n1 {
             inline_label(ui, RichText::new("Built-in Factory A2-Lite capture").size(11.0).color(theme::MUTED));
@@ -8849,10 +8875,10 @@ fn show_nam_cal_controls(
         let r_in = refs.input_dbu;
         let mut in_tip = match in_dbu {
             Some(d) => format!(
-                "Compensate capture input_level_dbu ({d:+.1} dBu) against the pedal's {r_in:+.1} dBu input reference ({:+.1} dB) in a separate stage without moving Input Gain.",
+                "Compensate capture input_level_dbu ({d:+.1} dBu) against the Pi's {r_in:+.1} dBu input reference ({:+.1} dB) in a separate stage without moving Input Gain.",
                 nam_in_cal_db10(refs, d) as f32 * 0.1
             ),
-            None => format!("Compensate capture input_level_dbu against the pedal's {r_in:+.1} dBu input reference (0.0 dB when capture has no input_level_dbu metadata)."),
+            None => format!("Compensate capture input_level_dbu against the Pi's {r_in:+.1} dBu input reference (0.0 dB when capture has no input_level_dbu metadata)."),
         };
         if !refs.measured {
             in_tip.push_str(NOT_MEASURED);
@@ -9986,7 +10012,7 @@ mod tests {
             for shape in &output.shapes {
                 if let egui::Shape::Text(t) = &shape.shape {
                     let s = t.galley.job.text.as_str();
-                    if s.to_ascii_lowercase().contains("150 hardware preset slots") {
+                    if s.to_ascii_lowercase().contains("150 preset slots") {
                         saw_150_heading = true;
                     }
                     if s.contains("01 Clean") {

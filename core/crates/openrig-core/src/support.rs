@@ -147,6 +147,12 @@ impl Support {
         self.start_refresh(ctx);
     }
 
+    /// The About window of an app based on OpenRig: nothing is fetched for it.
+    pub fn open_about(&mut self) {
+        self.open = true;
+        self.just_opened = true;
+    }
+
     pub fn close_modal(&mut self) {
         self.open = false;
         self.just_opened = false;

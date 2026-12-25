@@ -122,6 +122,8 @@ pub struct MidiSurface {
     /// had it since (only then is it sent to the pedal without one: a pedal map set up elsewhere is
     /// never replaced unasked). Kept on disk ([`pedal_pending_path`]) until the pedal has it.
     edited_offline: bool,
+    /// The controllers on the Pi's own USB ports ("" = none). They use the wired controller's map.
+    on_pi: String,
     /// Something to tell the user (a learn, a controller plugged in or out), until [`MidiSurface::take_notice`].
     notice: Option<String>,
 }
@@ -179,6 +181,7 @@ impl MidiSurface {
             leds: HashMap::new(),
             last_pressed: None,
             edited_offline: pedal_pending_path(data_dir).exists(),
+            on_pi: String::new(),
             notice: None,
         }
     }
@@ -236,12 +239,53 @@ impl MidiSurface {
 
     /// The controller whose map is shown (connected or not, see [`MidiSurface::is_connected`]).
     pub fn name(&self) -> &str {
+        if self.shows_pedal_map() && self.wired.is_none() && !self.on_pi.is_empty() {
+            return &self.on_pi;
+        }
         &self.shown_map().name
     }
 
     /// The controller whose map is shown is connected (MIDI Learn and lights need one).
     pub fn is_connected(&self) -> bool {
-        !self.shows_pedal_map() || self.wired.is_some()
+        !self.shows_pedal_map() || self.wired.is_some() || !self.on_pi.is_empty()
+    }
+
+    /// Which controllers are on the Pi's USB ports now.
+    pub fn set_on_pi(&mut self, name: Option<&str>) {
+        let name = name.unwrap_or("");
+        if self.on_pi != name {
+            if !name.is_empty() {
+                self.notice = Some(format!("MIDI controller on the Pi: {name}."));
+            }
+            self.on_pi = name.to_string();
+        }
+    }
+
+    /// A message from a controller on the Pi. The Pi runs the mappings it holds by itself, so only
+    /// learning, and functions that need the app, go through the map here.
+    pub fn from_pi(&mut self, msg: pod_midi::Message, fw: pod_midi::tonex::PedalFw) -> Vec<TonexAction> {
+        let now = Instant::now();
+        if !matches!(msg, pod_midi::Message::Note { velocity: 0, .. }) {
+            self.last_pressed = Some((msg.control(), now));
+            if self.shown != Shown::Wired {
+                let learning = self.router().learning().cloned().zip(self.router().learning_press());
+                if learning.is_some() {
+                    self.shown_map_mut().edit(|r| r.cancel_learn());
+                }
+                self.shown = Shown::Wired;
+                if let Some((target, press)) = learning {
+                    self.shown_map_mut().edit(|r| if press == pod_midi::map::Press::Hold { r.learn_hold(target) } else { r.learn(target) });
+                }
+            }
+        }
+        if self.pedal.router.learning().is_none() {
+            let map = self.pedal.router.map();
+            let runs = |c: Control| map.mappings.iter().zip(pod_midi::tonex::pedal_stored(map, fw)).any(|(m, stored)| stored && m.control.overlaps(c));
+            if runs(msg.control()) {
+                return Vec::new();
+            }
+        }
+        self.pedal.handle(msg, now)
     }
 
     /// The map shown in the menu (learn, edits, import / export).
@@ -267,7 +311,7 @@ impl MidiSurface {
     pub fn menu(&self) -> ControllersMenu<'_> {
         let mut entries = Vec::new();
         if !self.wireless.is_empty() {
-            let wired_detail = if self.wired.is_some() { "USB · its map goes to the pedal" } else { "not connected · its map goes to the pedal" };
+            let wired_detail = if self.wired.is_some() { "USB · its map goes to the Pi" } else { "not connected · its map goes to the Pi" };
             entries.push(MenuEntry { shown: Shown::Wired, name: self.pedal.name.clone(), detail: wired_detail.into(), selected: self.shows_pedal_map() });
             for w in &self.wireless {
                 let shown = Shown::Bluetooth(w.device.key().to_string());
@@ -546,7 +590,7 @@ impl MidiSurface {
             if std::mem::take(&mut self.quiet_unplug) {
                 return;
             }
-            self.notice = Some(format!("MIDI controller unplugged: {}. Its mappings stored on the pedal keep working there.", self.pedal.name));
+            self.notice = Some(format!("MIDI controller unplugged: {}. Its mappings stored on the Pi keep working there.", self.pedal.name));
         }
         if let Some(i) = self.wireless.iter().position(|w| w.device.key() == device.key()) {
             let mut w = self.wireless.remove(i);

@@ -49,6 +49,23 @@ static int wr(int f, uint32_t at, const void *d, uint32_t n) { return pwrite(g_f
 static int sy(int f) { return fsync(g_fd[f]) == 0; }
 static void *card(void *a) { (void)a; uint32_t n = 0; for (;;) { int r = pi_store_step(); if (pi_store_saves() != n) { n = pi_store_saves(); printf("card: state %u saved\n", n); fflush(stdout); } usleep(r > 0 ? 200 : 20000); } return 0; }
 
+/* PI_HOST_MIDI names a pipe that stands for a controller on the Pi's USB ports: "name <text>" plugs
+ * it in ("name" unplugs), "b0 50 7f" sends a message. */
+static void *controller(void *path) {
+    static char name[2][64]; int k = 0;
+    for (;;) {
+        FILE *f = fopen(path, "r"); char l[100];
+        while (f && fgets(l, sizeof l, f)) {
+            unsigned a, b, c = 0; l[strcspn(l, "\n")] = 0;
+            if (!strncmp(l, "name", 4)) { k ^= 1; snprintf(name[k], 64, "%s", l[4] ? l + 5 : ""); pi_controller_name(name[k]); }
+            else if (sscanf(l, "%x %x %x", &a, &b, &c) >= 2) { uint8_t m[3] = { (uint8_t)a, (uint8_t)b, (uint8_t)c }; pi_controller_put(m, 3); }
+            printf("controller: %s\n", l); fflush(stdout);
+        }
+        if (f) fclose(f);
+    }
+    return 0;
+}
+
 #define MS (48 / (int)PI_BLOCK) /* blocks per millisecond */
 int main(int argc, char **argv) {
 #ifdef __x86_64__
@@ -67,6 +84,7 @@ int main(int argc, char **argv) {
     }
     if (!pi_engine_init(pool, PI_POOL_BYTES)) { puts("engine did not start"); return 1; }
     pthread_t t; pthread_create(&t, 0, net, 0);
+    if (getenv("PI_HOST_MIDI")) { pthread_t c; pthread_create(&c, 0, controller, getenv("PI_HOST_MIDI")); }
     const long slow = getenv("PI_HOST_SLOWMO") ? atol(getenv("PI_HOST_SLOWMO")) : 1; /* for builds with checks in them */
     puts("ready"); fflush(stdout);
     int32_t in[PI_BLOCK], out[2 * PI_BLOCK]; float line[300] = { 0 }; int p = 0; unsigned r = 1; long f = 0;

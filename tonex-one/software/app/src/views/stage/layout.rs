@@ -82,7 +82,7 @@ impl StagePanel {
             Self::Preset => "Preset Header",
             Self::SignalFlow => "Signal Flow",
             Self::Tone => "Amp & Cab Info",
-            Self::Knobs => "Pedal Quick Knobs",
+            Self::Knobs => "Quick Knobs",
             Self::Fx => "Effect Switches",
             Self::Notes => "Notes (N)",
             Self::Footswitch => "Footswitch Bar",

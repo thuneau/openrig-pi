@@ -564,7 +564,7 @@ pub fn presets(items: &[PackItem], paths: &[Option<PathBuf>], cal_fw: bool, leve
         .iter()
         .zip(paths)
         .map(|(it, path)| match path {
-            Some(path) => preset(it, path, cal_fw, level).ok_or_else(|| "the file isn't an A2 capture this pedal loads".to_string()),
+            Some(path) => preset(it, path, cal_fw, level).ok_or_else(|| "the file isn't an A2 capture this Pi loads".to_string()),
             None => Err("not downloaded".into()),
         })
         .collect()

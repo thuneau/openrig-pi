@@ -2741,6 +2741,7 @@ pub fn default_unified_meta() -> AppMeta {
         default_window_size: [1360.0, 860.0],
         credits: Vec::new(),
         welcome_credits: Vec::new(),
+        based_on: None,
         credits_footer: "Unified OpenRig over openrig-device (MIT open-source, by askit.fun)."
             .into(),
     }

@@ -167,6 +167,25 @@ pub fn show_controllers_panel(
     extra: Option<&mut MidiRows>,
     switches: Option<&mut [Option<bool>]>,
     quick: Option<&mut QuickMaps>,
+    section: Option<MidiMenuSection>,
+    bt: Option<&Bluetooth>,
+) -> PanelOutcome {
+    show_controllers_panel_under(
+        ctx, open, None, s, mem, extra, switches, quick, section, bt,
+    )
+}
+
+/// [`show_controllers_panel`] with a part of the app's own (`top`) above everything else.
+#[allow(clippy::too_many_arguments)]
+pub fn show_controllers_panel_under(
+    ctx: &egui::Context,
+    open: &mut bool,
+    mut top: Option<MidiMenuSection>,
+    s: &MappingSummary,
+    mem: Option<&DeviceMidiMemory>,
+    extra: Option<&mut MidiRows>,
+    switches: Option<&mut [Option<bool>]>,
+    quick: Option<&mut QuickMaps>,
     mut section: Option<MidiMenuSection>,
     bt: Option<&Bluetooth>,
 ) -> PanelOutcome {
@@ -196,6 +215,9 @@ pub fn show_controllers_panel(
                     },
                 ),
             };
+            if let Some(top) = top.as_mut() {
+                close |= top(ui);
+            }
             heading(ui, "MIDI", Some(midi_status));
             close |= midi_body(
                 ui,

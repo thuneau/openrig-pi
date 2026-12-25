@@ -90,7 +90,7 @@ const fn listed(model: u8, short: &'static str, name: &'static str, group: &'sta
 
 /// The Amp blocks: model 0 is the NAM capture, 1..16 the built-in amps.
 pub const AMP_MODELS: [ListedModel; 17] = [
-    listed(0, "NAM Capture", "NAM A2-Lite Capture (.nam / .namb)", "Neural Capture"),
+    listed(0, "NAM Capture", "NAM A2 Capture (.nam / .namb)", "Neural Capture"),
     listed(1, "US Twin '65", "US '65 Twin Clean (Blackface Clean)", "Guitar · Clean & Blues"),
     listed(2, "US Tweed '59", "US '59 Tweed 4x10 (Warm Blues Breakup)", "Guitar · Clean & Blues"),
     listed(3, "Jazz Clean 120", "Stereo Jazz 120 (Pristine Solid-State)", "Guitar · Clean & Blues"),

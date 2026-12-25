@@ -424,13 +424,13 @@ impl TonexManager {
         match status {
             TypeSwitchStatus::RotaryLimit => (
                 "This preset already has 2 rotary speakers".into(),
-                "The pedal has memory for 2 Rotary Speakers per preset.".into(),
+                "The Pi has memory for 2 Rotary Speakers per preset.".into(),
             ),
             TypeSwitchStatus::CategoryLimit => (
                 format!("This preset already has 2 of {}", block_category_title(eff)),
-                "The pedal has memory for 2 of these per preset. To add another here, first change one of the others to a different effect.".into(),
+                "The Pi has memory for 2 of these per preset. To add another here, first change one of the others to a different effect.".into(),
             ),
-            _ => ("The pedal didn't take that type".into(), "Its firmware doesn't know it.".into()),
+            _ => ("The Pi didn't take that type".into(), "Its firmware doesn't know it.".into()),
         }
     }
 

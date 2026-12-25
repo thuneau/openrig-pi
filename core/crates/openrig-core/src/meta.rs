@@ -100,6 +100,10 @@ pub struct AppMeta {
     pub welcome_credits: Vec<WelcomeCreditLink>,
     /// Footer attribution/disclaimer line in the About & Credits box.
     pub credits_footer: String,
+    /// Set for a project of its own built on OpenRig: whose work it is based on, for its About
+    /// window. Such an app shows no links to OpenRig's own support page, so that nobody asks there
+    /// for help with it.
+    pub based_on: Option<CreditEntry>,
 }
 
 impl AppMeta {
@@ -122,6 +126,7 @@ impl AppMeta {
             credits: Vec::new(),
             welcome_credits: Vec::new(),
             credits_footer: "Built with egui/eframe, serde, and windows-rs. Independent MIT open-source software by askit.fun.".into(),
+            based_on: None,
         }
     }
 
@@ -136,6 +141,9 @@ impl AppMeta {
 
     /// Full OS window title (e.g. `"OpenRig for ToneX One v1.2.5 — by askit.fun"`).
     pub fn window_title(&self) -> String {
+        if self.based_on.is_some() {
+            return format!("{} {}", self.product_name, self.version_tag());
+        }
         format!(
             "{} {} — by askit.fun",
             self.product_name,

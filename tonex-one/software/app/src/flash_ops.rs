@@ -100,7 +100,7 @@ impl FlashOpJob {
         let (init_headline, init_detail) = match &kind {
             FlashOpKind::InstallOpenRig => (
                 format!("Preparing OpenRig {} install...", image.version),
-                "Reading verified QSPI FCB from pedal".to_string(),
+                "Reading verified QSPI FCB from the Pi".to_string(),
             ),
             FlashOpKind::RestoreStock(_) => (
                 "Verifying stock backup file...".to_string(),

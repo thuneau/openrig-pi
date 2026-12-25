@@ -12,17 +12,17 @@ pub const CAPTURE_NAME: &str = "Line (ToneX One / ToneX Pedal)";
 #[cfg(windows)]
 pub const PLAYBACK_NAME: &str = "Speakers (ToneX One / ToneX Pedal)";
 #[cfg(not(windows))]
-pub const CAPTURE_NAME: &str = "the pedal (input)";
+pub const CAPTURE_NAME: &str = "the Pi (input)";
 #[cfg(not(windows))]
-pub const PLAYBACK_NAME: &str = "the pedal (output)";
+pub const PLAYBACK_NAME: &str = "the Pi (output)";
 
 /// How the looper's volume row names the OS volume control.
 #[cfg(windows)]
-pub const VOLUME_LABEL: &str = "Windows volume (Speakers · the pedal)";
+pub const VOLUME_LABEL: &str = "Windows volume (Speakers · the Pi)";
 #[cfg(target_os = "android")]
-pub const VOLUME_LABEL: &str = "Android volume (the pedal)";
+pub const VOLUME_LABEL: &str = "Android volume (the Pi)";
 #[cfg(not(any(windows, target_os = "android")))]
-pub const VOLUME_LABEL: &str = "macOS volume (the pedal)";
+pub const VOLUME_LABEL: &str = "macOS volume (the Pi)";
 /// Said where that control is muted.
 #[cfg(windows)]
 pub const MUTED_NOTE: &str = "Muted in Windows: the loop is silent";
@@ -174,7 +174,7 @@ mod platform {
 
         /// Why there is no volume row: the ToneX One exposes no volume control to macOS.
         pub const NO_CONTROL_NOTE: Option<&str> =
-            Some("macOS has no volume control for the pedal: the loop plays at the level it was recorded");
+            Some("macOS has no volume control for the Pi: the loop plays at the level it was recorded");
     }
 
     /// Android gives apps no per-device volume: its own volume buttons set the pedal's level.
@@ -198,7 +198,7 @@ mod platform {
 
         /// Why there is no volume row.
         pub const NO_CONTROL_NOTE: Option<&str> =
-            Some("Android's volume buttons set the pedal's level: the loop plays at the level it was recorded");
+            Some("Android's volume buttons set the Pi's level: the loop plays at the level it was recorded");
     }
 }
 

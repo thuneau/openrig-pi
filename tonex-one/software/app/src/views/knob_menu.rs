@@ -45,7 +45,7 @@ fn main_knob_supported(fw: Option<(u8, u8, u8)>) -> bool {
 
 fn main_knob_hint(fw_label: &str) -> String {
     format!(
-        "Main knob and ALT Main need firmware v1.3.10 or newer. This pedal is on {fw_label}, so those two stay Volume and Amp gain until you update (Firmware menu)."
+        "Main knob and ALT Main need firmware v1.3.10 or newer. This Pi is on {fw_label}, so those two stay Volume and Amp gain until you update (Firmware menu)."
     )
 }
 
@@ -162,6 +162,9 @@ pub fn badge(ui: &mut egui::Ui, block: usize, pidx: usize, label: &str) {
     let Some(p) = current(ui.ctx()) else { return };
     let t = TonexKnobTarget { block: block as u8, pidx: pidx as u8 };
     note_name(ui.ctx(), t, label);
+    if crate::window_pedal::is_pi() {
+        return; // the Pi has no knobs of its own
+    }
     let Some((l, k)) = p.map.knob_of(t) else { return };
     let on_pedal = if l == 0 && k == 3 {
         "the Main knob".to_string()
@@ -170,14 +173,18 @@ pub fn badge(ui: &mut egui::Ui, block: usize, pidx: usize, label: &str) {
     };
     ui.label(RichText::new(knob_badge(l, k)).size(10.5).strong().color(theme::CYAN))
         .on_hover_text(format!(
-            "On the pedal, {on_pedal} controls this setting in this preset (instead of {}).",
+            "On the Pi, {on_pedal} controls this setting in this preset (instead of {}).",
             builtin_job(&p, l, k)
         ));
 }
 
 /// Pedal knob section for an open context menu (e.g. above Keyboard / MIDI). Scrolls when the
 /// OpenRig window is too short — egui menus live inside the window and cannot spill outside it.
+/// The Pi has no knobs: nothing there.
 pub fn menu_section(ui: &mut egui::Ui, block: usize, pidx: usize, label: &str, out: &mut Vec<Intent>) {
+    if crate::window_pedal::is_pi() {
+        return;
+    }
     let Some(p) = current(ui.ctx()) else { return };
     let t = TonexKnobTarget { block: block as u8, pidx: pidx as u8 };
     note_name(ui.ctx(), t, label);
@@ -239,13 +246,16 @@ pub fn menu_section(ui: &mut egui::Ui, block: usize, pidx: usize, label: &str, o
 /// Badge after the slider of block `block` setting `pidx`, plus its own right-click Pedal knob menu.
 pub fn attach(ui: &mut egui::Ui, resp: &egui::Response, block: usize, pidx: usize, label: &str, out: &mut Vec<Intent>) {
     badge(ui, block, pidx, label);
+    if crate::window_pedal::is_pi() {
+        return;
+    }
     resp.context_menu(|ui| menu_section(ui, block, pidx, label, out));
 }
 
 /// Toolbar button that opens the Pedal knobs drawer (next to Footswitch).
 pub fn toolbar_button(ui: &mut egui::Ui, tonex: &mut TonexManager) {
     let arrow = if tonex.show_knob_drawer { "▴" } else { "▾" };
-    let hover = "What the pedal's Main / Bass / Mid / Treble knobs control in this preset, on the Main and ALT layers";
+    let hover = "What the Pi's Main / Bass / Mid / Treble knobs control in this preset, on the Main and ALT layers";
     let unsaved = super::unsaved::knobs_changed(ui.ctx());
     let mode_txt = if tonex.knob_pickup {
         format!("{} · Pickup", tonex.knob_mode.label())
@@ -349,7 +359,7 @@ pub fn drawer(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
         ui.label(RichText::new("Pedal knobs (this preset):").size(12.0).color(theme::MUTED));
         let mut mode = tonex.knob_mode;
         openrig_core::widgets::choice(ui, &mut mode, KnobMode::Factory, "Factory")
-            .on_hover_text("Usual jobs: Main (Volume) / Bass / Mid / Treble, and on ALT: Amp gain / Gate / Compressor / Reverb mix, as printed on the pedal (firmware v1.3.43+; before: Delay mix on ALT Mid)");
+            .on_hover_text("Usual jobs: Main (Volume) / Bass / Mid / Treble, and on ALT: Amp gain / Gate / Compressor / Reverb mix, as printed on the Pi (firmware v1.3.43+; before: Delay mix on ALT Mid)");
         openrig_core::widgets::choice(ui, &mut mode, KnobMode::Global, "Global")
             .on_hover_text(format!("The same knobs for every preset set to Global ({} in this setlist)", p.global_users));
         openrig_core::widgets::choice(ui, &mut mode, KnobMode::Custom, "Custom")
@@ -365,10 +375,10 @@ pub fn drawer(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
         ui.add_enabled_ui(pickup_supported, |ui| {
             openrig_core::widgets::choice(ui, &mut pickup, false, "Jump")
                 .on_hover_text("Knobs immediately jump the parameter to the physical knob position as soon as turned.")
-                .on_disabled_hover_text("Soft Takeover (Pickup) needs a connected pedal on firmware v1.4.6 or newer.");
+                .on_disabled_hover_text("Soft Takeover (Pickup) needs a Pi on version v1.4.6 or newer.");
             openrig_core::widgets::choice(ui, &mut pickup, true, "Pickup (Soft Takeover)")
                 .on_hover_text("Knobs wait until they cross the current parameter value before taking over, preventing sudden jumps after preset changes.")
-                .on_disabled_hover_text("Soft Takeover (Pickup) needs a connected pedal on firmware v1.4.6 or newer.");
+                .on_disabled_hover_text("Soft Takeover (Pickup) needs a Pi on version v1.4.6 or newer.");
         });
         if pickup != tonex.knob_pickup {
             out.push(Intent::Tonex(TonexIntent::SetCc {
@@ -473,7 +483,7 @@ pub fn drawer(ui: &mut egui::Ui, tonex: &TonexManager, out: &mut Vec<Intent>) {
                         })
                         .response
                         .on_hover_text(if offered {
-                            "Click to choose which parameter this pedal knob controls".to_string()
+                            "Click to choose which parameter this Pi knob controls".to_string()
                         } else {
                             main_knob_hint(&p.fw_label)
                         });

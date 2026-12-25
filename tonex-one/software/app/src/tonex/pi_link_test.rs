@@ -288,3 +288,81 @@ fn borrowed_names_go() {
     assert_eq!(all[0].slots[0].name, "Factory A2-Lite");
     assert!(all[1].slots.iter().zip(&show.slots).all(|(a, b)| a.name == b.name));
 }
+
+/// A controller on the Pi's own USB port (`PI_HOST_MIDI`, a pipe named in `OPENRIG_PI_MIDI`): learned
+/// in the app, run by the Pi, also with no app.
+#[test]
+#[ignore = "needs a running pi_host with PI_HOST_MIDI"]
+fn a_controller_on_the_pi_works() {
+    use pod_midi::map::Target;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let pipe = std::env::var("OPENRIG_PI_MIDI").unwrap();
+    let send = |l: &str| std::fs::write(&pipe, format!("{l}\n")).unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    send("name USB MIDI Cable"); // plugged in before the app is there
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.pi_controller().is_some()), "{:?}", m.error);
+    assert_eq!(m.pi_controller(), Some("USB MIDI Cable"));
+    run(&mut m, 3.0, |_| false);
+    let mut map = pod_midi::router::Router::new(Default::default());
+    let mut learn = |m: &mut TonexManager, target: Target, press: &str, release: &str| {
+        let before = (m.bypass, m.active_slot, m.tuner_active);
+        map.learn(target.clone());
+        m.set_pi_learning(true);
+        run(m, 0.5, |_| false);
+        send(press);
+        let t = Instant::now();
+        while map.learning().is_some() && t.elapsed().as_secs() < 3 {
+            run(m, 0.05, |_| false);
+            for sent in m.take_pi_controller_sent() {
+                println!("{sent:?}");
+                map.handle_tonex(sent, true);
+            }
+        }
+        send(release);
+        run(m, 0.3, |_| false);
+        m.take_pi_controller_sent();
+        m.set_pi_learning(false);
+        assert!(map.map().mapping_for_target(&target).is_some(), "{target:?} learned: {:?} waiting {:?}", map.map(), map.learning());
+        assert_eq!(before, (m.bypass, m.active_slot, m.tuner_active), "nothing runs while learning");
+        m.sync_midi_map_to_device(map.map(), 127);
+        run(m, 1.5, |_| false);
+    };
+    learn(&mut m, Target::TonexBypass, "b0 50 7f", "b0 50 00");
+    learn(&mut m, Target::TonexTuner, "90 3c 64", "80 3c 00");
+    learn(&mut m, Target::TonexParam { cc: tonex::CC_VOLUME }, "b2 07 40", "b2 07 41");
+    learn(&mut m, Target::TonexNextPreset, "c0 05", "c0 05");
+    let (bypass, volume, slot) = (m.bypass, 0x22, m.active_slot);
+    // What has been learned runs on the Pi and shows in the app.
+    send("b0 50 7f");
+    send("b0 50 00");
+    assert!(run(&mut m, 2.0, |m| m.bypass != bypass), "bypass");
+    send("90 3c 64");
+    send("80 3c 00");
+    assert!(run(&mut m, 2.0, |m| m.tuner_active), "tuner on");
+    send("90 3c 64");
+    send("90 3c 00");
+    assert!(run(&mut m, 2.0, |m| !m.tuner_active), "tuner off");
+    send("b2 07 22");
+    assert!(run(&mut m, 2.0, |m| m.volume == volume), "volume {}", m.volume);
+    send("c0 05");
+    let moved = run(&mut m, 2.0, |m| m.active_slot != slot);
+    println!("next preset moved: {moved} (slot {} of {} filled)", m.active_slot, m.slot_count());
+    // With no app: the Pi still runs it.
+    let (bypass, tuner) = (m.bypass, m.tuner_active);
+    drop(m);
+    std::thread::sleep(Duration::from_millis(1500));
+    send("b0 50 7f");
+    send("b0 50 00");
+    std::thread::sleep(Duration::from_millis(500));
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected() && m.bypass != bypass), "bypass with no app");
+    assert_eq!(m.tuner_active, tuner);
+    send("name");
+    assert!(run(&mut m, 2.0, |m| m.pi_controller().is_none()), "unplugged");
+}
