@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char Version[] = "0.7.0";
+static const char Version[] = "0.8.0";
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
 static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
@@ -146,6 +146,7 @@ static void Keys (unsigned char, const unsigned char keys[6])
 		if(key>=30 && key<=33) Post(PI_CMD_PRESET,key-29);
 		else if(key==47) { if(mix) Post(PI_CMD_MIX,mix-1); } // [
 		else if(key==48) { if(mix<127) Post(PI_CMD_MIX,mix+1); } // ]
+		else if(key==79 || key==80) Post(PI_CMD_STEP,key==79); // right, left
 		else if(key==44) Post(PI_CMD_BYPASS,c&Bypass?0:1);
 		else if(key==5) Post(PI_CMD_BYPASS,1);
 		else if(key==46 || key==87) { if(level<16) Post(PI_CMD_LEVEL,level+1); }
@@ -172,7 +173,7 @@ struct Audio
 	struct Slot { s32 in[48],out[96]; } slots[16];
 	alignas(64) unsigned head=0,tail=0,rx=0,tx=0,inPeak=0,outPeak=0;
 	unsigned underruns=0,dropped=0,malformed=0,level=0;
-	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0;
+	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0,between=0;
 };
 static Audio audio;
 
@@ -193,7 +194,12 @@ public:
 		for(;;)
 		{
 			while(Load(audio.head)-pos<48)
-				if(!pi_engine_idle()) asm volatile("wfe"); // preset changes finish between blocks
+			{
+				unsigned t=CTimer::GetClockTicks();
+				if(!pi_engine_idle()) {asm volatile("wfe");continue;} // preset changes finish between blocks
+				t=CTimer::GetClockTicks()-t;
+				if(t>Load(audio.between)) Store(audio.between,t);
+			}
 			auto &slot=audio.slots[seq++ & 15];
 			unsigned start=CTimer::GetClockTicks();
 			for(unsigned t=commandTail;t!=Load(commandHead);)
@@ -273,6 +279,7 @@ private:
 	}
 };
 #include "remote.h"
+#include "store.h"
 static char statusJson[1024]="{}";
 static const char site[] =
 #include "dashboard.h"
@@ -341,6 +348,7 @@ TShutdownMode CKernel::Run ()
 	bool online=net->Initialize(FALSE),serving=false;
 #endif
 	Net::ReadSettings();
+	Card::Open();
 	// Circle leaves the Pi 4 at its lowest clock (600 MHz) unless asked.
 	auto speed=new CCPUThrottle(CPUSpeedMaximum);
 	m_Logger.Write(FromKernel,LogNotice,"CPU %u MHz",speed->GetClockRate()/1000000);
@@ -357,6 +365,7 @@ TShutdownMode CKernel::Run ()
 #elif defined RIG_SELFTEST
 	return SelfTest(&m_Logger,&m_Scheduler);
 #endif
+	if(Card::open) new Card::Task;
 	auto monitor=new Monitor;
 	if(m_Options.GetSoundOption()!=32 || monitor->GetHWRXChannels()!=4
 	   || monitor->GetHWTXChannels()!=4 || !monitor->Start())
@@ -376,6 +385,8 @@ TShutdownMode CKernel::Run ()
 	{
 		m_Scheduler.MsSleep(100);
 		Net::Choose();
+		static unsigned held=0; // a save under way finishes first
+		if(Remote::restart==1 && Card::open && Card::busy && held++<100) continue;
 		if(Remote::restart && !--Remote::restart){
 			monitor->Cancel();
 			m_Scheduler.MsSleep(100);
@@ -415,34 +426,35 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\"}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\"}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State());
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString page;
 		page.Format("\033[1;1HOPENRIG PI   v%s %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
 			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
-			"1-4 presets   NAM size now: %s\033[K\n"
+			"1-4 presets   Left / right: previous / next   NAM size now: %s\033[K\n"
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
 			" IN [%s] %s\033[K\nOUT [%s] %s\033[K\n"
 			"RX %u  TX %u  FIFO %u frames\033[K\n"
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
-			"DSP %u.%u%%  Max %u us  >=1ms %u  Blocks %u   CPU %u MHz %u C%s\033[K\n"
+			"DSP %u.%u%%  Max %u us  >=1ms %u  Between %u us  Blocks %u   CPU %u MHz %u C%s\033[K\n"
 			"%s%s\033[K\n"
 			"OpenRig app  %s  %s\033[K\n"
-			"Network: %s   WiFi: %s %s\033[K",
+			"Network: %s   WiFi: %s %s\033[K\n"
+			"Presets: %s\033[K",
 			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
-			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
+			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),Load(audio.between),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
 			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",
-			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName);
+			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state);
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
 	m_Logger.SetNewTarget(logTarget);

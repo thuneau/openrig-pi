@@ -106,4 +106,27 @@ fn plays_through_the_app() {
         assert_eq!(m.active_slot, s);
     }
     assert!(m.nam1_ready && m.error.is_none() && plays(&m, true));
+    assert_eq!(m.fw_from_flash, Some(true), "the Pi saves");
+    run(&mut m, 4.0, |_| false); // the card, and the Pi's own settings
+}
+
+/// Second half: the Pi of the first test was cut off and started again with the same card, and this
+/// is another computer (an empty data folder). `OPENRIG_PI_ADDR` as above.
+#[test]
+#[ignore = "needs a Pi or pi_host with the card of plays_through_the_app"]
+fn remembers_after_a_restart() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 3.0, |_| false);
+    note(&m, "after a restart");
+    assert_eq!(m.fw_from_flash, Some(true));
+    assert!(!m.ram_only_board() && m.error.is_none());
+    assert!(!m.bypass, "comes up playing");
+    assert!(m.nam1_ready && m.nam2_ready && plays(&m, true), "both A2-Full captures are back");
+    assert_eq!(m.fx[FX_REVERB].p[0], 90);
 }

@@ -5254,7 +5254,8 @@ impl TonexManager {
     /// The connected pedal runs a RAM-only build (a TONEX Pedal test build before board build 6):
     /// install, restore, auto-save and every flash save are off, whatever its version says.
     pub fn ram_only_board(&self) -> bool {
-        self.board.is_some_and(|b| !b.can_install(self.board_build))
+        // A Pi keeps presets on its SD card, and says so like an installed pedal.
+        self.board.is_some_and(|b| !b.can_install(self.board_build) && !(b == tonex::Board::Pi && self.fw_from_flash == Some(true)))
     }
 
     /// The firmware this app carries for the connected pedal (the ToneX One's before it answered);
@@ -5299,10 +5300,15 @@ impl TonexManager {
         })
     }
 
+    /// Where a push ends up on a device that saves.
+    fn saved_note(&self) -> &'static str {
+        if self.board == Some(tonex::Board::Pi) { " (saved on the Pi)" } else { " (saved to pedal flash)" }
+    }
+
     /// Where an edit lives while OpenRig runs from RAM, for status lines.
     fn ram_persist_note(&self) -> &'static str {
         if self.board == Some(tonex::Board::Pi) {
-            " (kept on the Pi until it is switched off)"
+            " (not saved on the Pi: its SD card didn't work)"
         } else if self.ram_only_board() && self.board == Some(tonex::Board::ToneXPedal) {
             " (RAM only - the ToneX Pedal test build keeps it until power-off)"
         } else if self.ram_only_board() {
@@ -5313,6 +5319,9 @@ impl TonexManager {
     }
 
     pub fn supports_flash_backup(&self) -> bool {
+        if self.board == Some(tonex::Board::Pi) {
+            return false;
+        }
         if self.ram_only_board() {
             // Its own firmware, from the build that reads flash (read-only) on.
             return self.board.is_some_and(|b| b.can_back_up(self.board_build));
@@ -6288,7 +6297,7 @@ impl TonexManager {
             }
             if t.booted_from_flash == Some(false) && self.status.is_none() {
                 self.status = Some(if t.board == tonex::Board::Pi {
-                    "Connected to the Raspberry Pi. It keeps changes until it is switched off: save presets here and use \"Push to Pedal\"".into()
+                    "Connected to the Raspberry Pi. It can't save: its SD card didn't work. Changes last until it is switched off".into()
                 } else if !t.board.can_install(t.board_build) {
                     format!(
                         "Connected to the {} (RAM test build {}) - changes last until it powers off",
@@ -9312,7 +9321,7 @@ impl TonexManager {
                     }
                     let persist_note = match self.fw_from_flash {
                         Some(false) => self.ram_persist_note(),
-                        Some(true) if flush_persist => " (saved to pedal flash)",
+                        Some(true) if flush_persist => self.saved_note(),
                         _ => "",
                     };
                     self.status = Some(format!(
@@ -11350,7 +11359,7 @@ impl TonexManager {
         }
         let persist_note = match self.fw_from_flash {
             Some(false) => self.ram_persist_note(),
-            Some(true) if pushed > 0 && flush_persist => " (saved to pedal flash)",
+            Some(true) if pushed > 0 && flush_persist => self.saved_note(),
             _ => "",
         };
         self.status = Some(format!(

@@ -21,8 +21,9 @@ uint32_t pi_link_tx_take(uint8_t *d, uint32_t max);
 /* Core 1. */
 int      pi_main_poll(void);        /* handles at most one message; 1 = did something */
 void     pi_main_tick(void);        /* 100 Hz, as the pedal's main loop */
-void     pi_main_init(void);        /* after dsp_init */
+int      pi_main_init(void);        /* after dsp_init; 1 = saved presets loaded */
 void     pi_main_select(int slot);  /* preset change made on the Pi: the app hears of it */
+void     pi_main_step(int forward); /* the next or previous preset that holds something */
 void     pi_main_param(uint8_t param, uint8_t value);
 void     pi_main_blocks_changed(void);
 void     pi_set_serial(uint32_t hi, uint32_t lo);

@@ -1,6 +1,7 @@
 /* The few pedal hardware services the engine calls, provided by the Pi. */
 #include <string.h>
 #include "pi_platform.h"
+#include "pi_store.h"
 #include "board.h"
 #include "cold.h"
 #include "codec.h"
@@ -54,22 +55,54 @@ uint32_t board_cycles(void) {
 void board_led_color_idx(int led, uint8_t color_idx) { (void)led; (void)color_idx; }
 int  codec_set_input_pad(uint8_t pad) { (void)pad; return 1; }
 
-/* ---- storage: presets live in RAM until the SD card store replaces this ---- */
-int qspi_is_openrig_installed(void) { return 0; }
-int qspi_ro_read(uint32_t offset, uint8_t *dst, uint32_t len) { (void)offset; (void)dst; (void)len; return 0; }
-int qspi_write_sector_verified(uint32_t offset, const uint8_t *data, uint32_t len) {
-    (void)offset; (void)data; (void)len;
-    return 0;
+/* ---- the boot flash: memory that core 0 copies to the SD card (pi_store.h) ---- */
+int qspi_is_openrig_installed(void) { return pi_store_on(); }
+int qspi_ro_read(uint32_t offset, uint8_t *dst, uint32_t len) {
+    const uint8_t *m = pi_store_sector(0u);
+    if (!m || offset < PI_FLASH_FROM || offset - PI_FLASH_FROM > PI_FLASH_SECTORS * PI_SECTOR ||
+        len > PI_FLASH_SECTORS * PI_SECTOR - (offset - PI_FLASH_FROM)) return 0;
+    memcpy(dst, m + (offset - PI_FLASH_FROM), len);
+    return 1;
 }
-uint32_t qspi_crc32_update(uint32_t s, const uint8_t *d, uint32_t len) {
-    static uint32_t tab[256]; /* a Full capture is 48 KB: bit by bit it would hold up the audio */
-    if (!tab[1])
-        for (uint32_t i = 256u; i--;) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
-            tab[i] = c;
-        }
-    while (len--) s = (s >> 8) ^ tab[(s ^ *d++) & 0xFFu];
+int qspi_write_sector_verified(uint32_t offset, const uint8_t *data, uint32_t len) {
+    if (offset < PI_FLASH_FROM || (offset & (PI_SECTOR - 1u)) || (offset - PI_FLASH_FROM) / PI_SECTOR >= PI_FLASH_SECTORS) return 0;
+    int r = pi_store_put((offset - PI_FLASH_FROM) / PI_SECTOR, data, len);
+    return r == 2 ? 2 : r; /* 2 = the same already, as on the pedal */
+}
+
+/* Saving checks every stored preset, so this has to be quick: it runs between audio blocks. */
+#if defined(__aarch64__)
+__attribute__((target("+crc"))) uint32_t qspi_crc32_update(uint32_t s, const uint8_t *d, uint32_t len) {
+    while (len >= 8u) {
+        uint64_t v;
+        memcpy(&v, d, 8u);
+        __asm__("crc32x %w0, %w0, %1" : "+r"(s) : "r"(v));
+        d += 8; len -= 8u;
+    }
+    while (len--) { uint32_t b = *d++; __asm__("crc32b %w0, %w0, %w1" : "+r"(s) : "r"(b)); }
     return s;
 }
+#else
+uint32_t qspi_crc32_update(uint32_t s, const uint8_t *d, uint32_t len) {
+    static uint32_t t[8][256];
+    if (!t[7][255]) {
+        for (uint32_t i = 0; i < 256u; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+            t[0][i] = c;
+        }
+        for (uint32_t i = 0; i < 256u; i++) for (int k = 1; k < 8; k++) t[k][i] = (t[k - 1][i] >> 8) ^ t[0][t[k - 1][i] & 255u];
+    }
+    while (len >= 8u) {
+        uint32_t a, b;
+        memcpy(&a, d, 4u); memcpy(&b, d + 4, 4u);
+        a ^= s;
+        s = t[7][a & 255u] ^ t[6][(a >> 8) & 255u] ^ t[5][(a >> 16) & 255u] ^ t[4][a >> 24] ^
+            t[3][b & 255u] ^ t[2][(b >> 8) & 255u] ^ t[1][(b >> 16) & 255u] ^ t[0][b >> 24];
+        d += 8; len -= 8u;
+    }
+    while (len--) s = (s >> 8) ^ t[0][(s ^ *d++) & 255u];
+    return s;
+}
+#endif
 uint32_t qspi_crc32(const uint8_t *d, uint32_t len) { return ~qspi_crc32_update(0xFFFFFFFFu, d, len); }

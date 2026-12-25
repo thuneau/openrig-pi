@@ -133,6 +133,8 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 	log->Write("nettest",LogNotice,"WiFi wanted %u, name \"%s\"",unsigned(Net::wifiWanted),Net::wifiName);
 	log->Write("nettest",LogNotice,"listening, DSP load is not real time here");
 	pi_set_celsius(41);
+	log->Write("nettest",LogNotice,"presets: %s",Card::state);
+	if(Card::open) new Card::Task;
 	unsigned h=0,write=0;
 	bool was=false;
 	for(unsigned n=0;;n++)
@@ -148,7 +150,7 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 		scheduler->Yield();
 		if(Link::connected!=was) {was=Link::connected;log->Write("nettest",LogNotice,was?"app connected":"app gone");}
 		if(n%200==0) snprintf_status();
-		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u",n,s.slot,s.name,s.nam_ready);}
+		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u, %s, save %u",n,s.slot,s.name,s.nam_ready,Card::state,pi_store_saves());}
 	}
 }
 #endif

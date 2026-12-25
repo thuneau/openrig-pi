@@ -3,6 +3,7 @@
  * for its main loop, and "no" for hardware that isn't there. */
 #include "pi_link.h"
 #include "pi_nam_full.h"
+#include "pi_store.h"
 #include <string.h>
 /* Reads the pedal's boot flash at its fixed address. Must stay unused: see pi_main_init. */
 /* Its linker names, which a Linux test program has too. Only that unused code reads them. */
@@ -116,8 +117,12 @@ int  hw_report_words(uint32_t w[HW_REPORT_WORDS]) { (void)w; return 0; }
 const usb_host_info_t *usb_host_info(void) { static const usb_host_info_t none; return &none; }
 int  usb_host_midi_send(uint8_t c, uint8_t a, uint8_t b, uint8_t d) { (void)c; (void)a; (void)b; (void)d; return 0; }
 uint32_t usb_host_midi_generation(void) { return 0u; }
-const qspi_ro_info_t *qspi_ro_get_info(void) { static const qspi_ro_info_t none; return &none; }
-int  qspi_ro_init(qspi_ro_info_t *i) { (void)i; return 0; }
+const qspi_ro_info_t *qspi_ro_get_info(void) {
+    static qspi_ro_info_t i;
+    i.ready = i.openrig_installed = (uint8_t)pi_store_on();
+    return &i;
+}
+int  qspi_ro_init(qspi_ro_info_t *i) { (void)i; return pi_store_on(); }
 uint8_t qspi_ro_get_mode(void) { return 0u; }
 int  qspi_ro_set_mode(uint8_t m) { (void)m; return 0; }
 void qspi_ro_get_sr(uint8_t o[3]) { memset(o, 0, 3); }
@@ -238,10 +243,21 @@ int pi_main_poll(void) {
 }
 
 /* ---- the pedal's 100 Hz work that means something here ---- */
-void pi_main_init(void) {
-    /* Nothing is stored yet: the factory presets of dsp_init, as in a RAM test on the pedal. */
+/* 1 = the saved presets are in place, 0 = nothing saved yet: the caller's factory presets stay. */
+int pi_main_init(void) {
+    int restored = 0;
+    if (pi_store_on()) {
+        preset_store_set_install_finalize(1); /* the preset store may write from here on */
+        if (preset_store_flash_valid()) {
+            persist_restore_presets(0); /* through qspi_ro_read, never the pedal's fixed addresses */
+            restored = 1;
+        }
+        pt_set_boot_from_flash(1);
+        g_booted_from_flash = 1u; /* what the app takes for "keeps what it is told" */
+    }
     dsp_set_draft_bits(g_draft_bits);
-    autosave_init_bits(0, 0, g_boot_autosave_bits);
+    autosave_init_bits(g_booted_from_flash, g_boot_autosave_en, g_boot_autosave_bits);
+    return restored;
 }
 
 void pi_main_tick(void) {
@@ -259,7 +275,11 @@ void pi_main_tick(void) {
         g_silent_active_dirty = 0u;
         (void)dsp_reload_live_nam_unit(0); /* plans both NAM blocks */
     }
-    (void)autosave_tick(st->in_peak, st->out_peak, 1); /* only its clocks: nothing to write to yet */
+    if (g_booted_from_flash && !pi_store_on()) { /* the card failed: say so rather than lose presets quietly */
+        g_booted_from_flash = 0u;
+        autosave_init_bits(0, 0, g_boot_autosave_bits);
+    }
+    if (autosave_tick(st->in_peak, st->out_peak, !g_booted_from_flash)) autosave_write();
     if (!g_stats.configured) return;
     if (g_proto.role == PROTO_ROLE_EDITOR) {
         if (usb_midi_tx_idle() && autosave_host_present()) {
@@ -276,6 +296,7 @@ void pi_main_tick(void) {
 }
 
 void pi_main_select(int slot) { select_slot_and_notify(slot); }
+void pi_main_step(int forward) { if (forward) select_next_valid_slot(); else select_prev_valid_slot(); }
 void pi_main_param(uint8_t param, uint8_t value) {
     apply_param(param, value);
     send_param_report(param, value);

@@ -5,20 +5,29 @@
 #include "pi_nam_full.h"
 #include "nam_loader.h"
 #include "preset_store.h"
+#include "pi_store.h"
 #include "qspi_ro.h"
 
 extern const uint8_t pi_capture[], pi_capture_end[]; /* default_capture.S: Lite then Full, or empty */
 
 #define HANDLE_MAGIC 0x4C4C5546u /* "FULL" */
 #define FULL_BYTES   (PI_FULL_WEIGHTS * sizeof(float))
-#define FULL_POOL    168 /* one for every capture the preset pool can hold, and a few spare */
+#define FULL_POOL    ((int)PI_FULL_COUNT)
 
 typedef struct { uint32_t used, crc; float w[PI_FULL_WEIGHTS]; } full_t;
-static full_t *g_full;                 /* FULL_POOL entries, then the upload area */
+_Static_assert(sizeof(full_t) <= PI_FULL_STRIDE * PI_SECTOR, "a Full capture fits its sectors");
+static uint8_t *g_full;                /* FULL_POOL entries, in the store when there is one */
+static full_t  *g_up;                  /* the upload area */
+#define FULL(i) ((full_t *)(void *)(g_full + (size_t)(i) * PI_FULL_STRIDE * PI_SECTOR))
 static uint32_t g_got;                 /* bytes received in order */
 
-size_t pi_full_bytes(void) { return (FULL_POOL + 1u) * sizeof(full_t); }
-void pi_full_init(void *mem) { g_full = (full_t *)mem; memset(mem, 0, pi_full_bytes()); }
+size_t pi_full_bytes(void) { return sizeof(full_t) + 64u + (pi_store_sector(0u) ? 0u : (size_t)FULL_POOL * PI_FULL_STRIDE * PI_SECTOR); }
+void pi_full_init(void *mem) {
+    memset(mem, 0, pi_full_bytes());
+    g_up = (full_t *)mem;
+    g_full = pi_store_sector(PI_FULL_SECTOR);
+    if (!g_full) g_full = (uint8_t *)mem + ((sizeof(full_t) + 63u) & ~(size_t)63u);
+}
 
 const float *pi_capture_lite(void) {
     return (size_t)(pi_capture_end - pi_capture) == (PI_LITE_WEIGHTS + PI_FULL_WEIGHTS) * sizeof(float)
@@ -42,37 +51,46 @@ int pi_full_handle_crc(const float *w, uint32_t *crc) {
     return 1;
 }
 static full_t *find(uint32_t crc) {
-    if (g_full) for (int i = 0; i < FULL_POOL; i++) if (g_full[i].used && g_full[i].crc == crc) return &g_full[i];
+    if (g_full) for (int i = 0; i < FULL_POOL; i++) if (FULL(i)->used && FULL(i)->crc == crc) return FULL(i);
     return 0;
 }
 int pi_full_have(uint32_t crc) { return find(crc) != 0; }
 
-/* Is any preset's capture still this one? */
+/* Is any preset's capture still this one, in memory or as last saved? */
 static int in_use(uint32_t crc) {
     const capture_pool_slot_t *c = preset_store_caps_base();
     uint32_t h;
     for (int i = 0; c && i < DSP_CAP_POOL_SIZE; i++)
         if (c[i].valid && pi_full_handle_crc(c[i].weights, &h) && h == crc) return 1;
+    for (uint32_t i = 0; i < DSP_CAP_POOL_SIZE; i++) {
+        float w[4]; /* the handle's part that counts */
+        if (qspi_ro_read(PRESET_V2_CAPS_OFF + i * PRESET_V2_CAP_STRIDE + (uint32_t)offsetof(capture_pool_slot_t, weights),
+                         (uint8_t *)w, sizeof w) && pi_full_handle_crc(w, &h) && h == crc) return 1;
+    }
     return 0;
 }
 void pi_full_piece(uint32_t off, const uint8_t *d, uint32_t n) {
     if (!g_full) return;
     if (off == 0u) g_got = 0u;
     if (off != g_got || n > FULL_BYTES - off) return; /* a gap: the CRC will tell */
-    memcpy((uint8_t *)g_full[FULL_POOL].w + off, d, n);
+    memcpy((uint8_t *)g_up->w + off, d, n);
     g_got = off + n;
 }
 int pi_full_store(uint32_t crc) {
     if (!g_full) return 2;
-    full_t *up = &g_full[FULL_POOL], *to = find(crc);
+    full_t *up = g_up, *to = find(crc);
     if (g_got != FULL_BYTES || qspi_crc32((const uint8_t *)up->w, FULL_BYTES) != crc) return 1;
     for (int i = 0; i < PI_FULL_WEIGHTS; i++) if (!(up->w[i] > -1e9f && up->w[i] < 1e9f)) return 1;
-    for (int i = 0; !to && i < FULL_POOL; i++) if (!g_full[i].used) to = &g_full[i];
-    for (int i = 0; !to && i < FULL_POOL; i++) if (!in_use(g_full[i].crc)) to = &g_full[i];
+    for (int i = 0; !to && i < FULL_POOL; i++) if (!FULL(i)->used) to = FULL(i);
+    for (int i = 0; !to && i < FULL_POOL; i++) if (!in_use(FULL(i)->crc)) to = FULL(i);
     if (!to) return 2;
+    if (to->used && to->crc == crc && memcmp(to->w, up->w, FULL_BYTES) == 0) return 0;
+    pi_store_begin();
     memcpy(to->w, up->w, FULL_BYTES);
     to->crc = crc;
     to->used = 1u;
+    if (pi_store_sector(0u))
+        pi_store_touch(PI_FULL_SECTOR + (uint32_t)(((uint8_t *)to - g_full) / PI_SECTOR), PI_FULL_STRIDE);
     return 0;
 }
 int pi_full_store_weights(const float *w, uint32_t *crc) {

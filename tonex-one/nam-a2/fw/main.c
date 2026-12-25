@@ -1868,6 +1868,10 @@ COLD_TEXT static int flash_hold_pump_once(void) {
     return 0;
 }
 
+#ifdef OPENRIG_PI /* saving there doesn't stop the audio (pi_store.h) */
+static int  flash_audio_hold_enter(void) { return 1; }
+static void flash_audio_hold_leave(int was_held) { (void)was_held; }
+#else
 /* Fades BOTH 1/4" DAC and USB Audio IN smoothly to digital silence (8 ms) and freezes UAC2 on
  * constant-rate 48 kHz silence before a flash write, so macOS CoreAudio / Windows UAC2 never
  * sees clicks, clock-servo swings, or dropped microframes on Save (fw v1.3.56, #35). */
@@ -1899,6 +1903,8 @@ COLD_TEXT static void flash_audio_hold_leave(int was_held) {
     if (usb_dev_uac2_available()) usb_uac2_set_hold(0);
     if (!was_held) dsp_set_output_hold(0);
 }
+
+#endif
 
 /* A capture or IR loaded into the preset that's playing is an edit like a knob (v1.3.72): Save
  * keeps it, and saving anything else keeps the preset's saved capture / IR (pool_keep.h). */

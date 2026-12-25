@@ -2,6 +2,8 @@
 #include "pi_platform.h"
 #include "pi_nam_full.h"
 #include "pi_link.h"
+#include "pi_store.h"
+#include "qspi_ro.h"
 #include "param_sysex.h"
 #include "preset_store.h"
 #include <string.h>
@@ -52,6 +54,29 @@ static void test_capture_presets(void) {
     for (int k = 0; k < 100000 && dsp_background_step(); k++) {}
 }
 
+/* The Pi's own settings, in the store's sector for them. Kept once they have settled for 3 seconds. */
+#define OWN_MAGIC 0x31495052u /* "RPI1" */
+typedef struct { uint32_t magic; uint8_t level, slot, spare[2]; uint32_t crc; } own_t;
+static own_t own_now(void) {
+    own_t o = { OWN_MAGIC, (uint8_t)g_level, dsp_state()->active_slot, { 0u, 0u }, 0u };
+    o.crc = qspi_crc32((const uint8_t *)&o, (uint32_t)offsetof(own_t, crc));
+    return o;
+}
+static void own_restore(void) {
+    own_t o;
+    memcpy(&o, pi_store_sector(PI_OWN_SECTOR), sizeof o);
+    if (o.magic != OWN_MAGIC || o.crc != qspi_crc32((const uint8_t *)&o, (uint32_t)offsetof(own_t, crc))) return;
+    if (o.level <= 16u) g_level = o.level;
+    if (o.slot != dsp_state()->active_slot && dsp_slot_is_valid(o.slot)) (void)dsp_select_slot(o.slot);
+}
+static void own_tick(void) { /* 100 Hz */
+    static own_t last;
+    static uint32_t settled;
+    own_t o = own_now();
+    if (memcmp(&o, &last, sizeof o)) { last = o; settled = 0u; }
+    else if (settled < 300u && ++settled == 300u && pi_store_on()) (void)pi_store_put(PI_OWN_SECTOR, &o, sizeof o);
+}
+
 int pi_engine_init(void *pool, size_t bytes) {
     fpu_setup();
     memset(pool, 0, bytes);
@@ -67,8 +92,15 @@ int pi_engine_init(void *pool, size_t bytes) {
     dsp_save_params_to_slot(0);
     dsp_set_slot_name(0, "NAM + 4x12 V30");
     if (pi_capture_lite()) test_capture_presets();
-    pi_main_init();
     st->bypass = 1u; /* start dry */
+    int saved = pi_main_init();
+    if (pi_store_on()) own_restore();
+    if (saved) { /* come up playing the last preset, as the pedal does */
+        for (int k = 0; k < 100000 && dsp_background_step(); k++) {}
+        if (!dsp_slot_is_valid(st->active_slot)) return 0;
+        st->bypass = 0u;
+    }
+    pi_store_settle();
     g_level_now = (float)g_level * (1.0f / 32.0f);
     return 1;
 }
@@ -97,13 +129,17 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     if (++g_ticks >= 10u) { /* 100 Hz, as the pedal's main loop */
         g_ticks = 0u;
         pi_main_tick();
+        own_tick();
+        pi_store_settle();
     }
 }
 
 int pi_engine_idle(void) {
     /* A preset change in progress goes first, as on the pedal. */
     if (dsp_background_step()) return 1;
-    return pi_main_poll();
+    int r = pi_main_poll();
+    pi_store_settle(); /* a message is handled whole: what it saved belongs together */
+    return r;
 }
 
 void pi_engine_command(unsigned op, unsigned v) {
@@ -113,6 +149,7 @@ void pi_engine_command(unsigned op, unsigned v) {
         pi_main_select((int)v - 1);
         if (st->bypass) pi_main_param(PARAM_BYPASS, 0u); /* choosing a preset plays it */
     }
+    else if (op == PI_CMD_STEP) pi_main_step(v != 0u);
     else if (op == PI_CMD_LEVEL && v <= 16u) g_level = v;
     else if (op == PI_CMD_MIX && v <= 127u) { dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v); pi_main_blocks_changed(); }
     else if (op == PI_CMD_BYPASS && v <= 1u) pi_main_param(PARAM_BYPASS, v ? 127u : 0u);

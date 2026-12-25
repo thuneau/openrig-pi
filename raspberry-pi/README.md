@@ -1,6 +1,6 @@
-# OpenRig Pi v0.7.0 (trial)
+# OpenRig Pi v0.8.0 (trial)
 
-The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet (17.7% with the whole ambient preset, 303 us at most). v0.7.0 adds WiFi. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
+The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) running on a bare-metal Raspberry Pi 4B with an Audient EVO 4. It replaces the four fixed rigs of v0.4.1. v0.5.0 ran on the Pi 4B at 4 to 5.6% DSP load, 127 us at most, with no late blocks. v0.5.1 added A2-Full captures (14 to 16% on the Pi 4B, 286 us at most). v0.6.0 answers the OpenRig app over Ethernet (17.7% with the whole ambient preset, 303 us at most). v0.7.0 added WiFi (15.2%, 283 us, no errors on the Pi 4B). v0.8.0 keeps presets on the SD card. Everything below "Older notes: v0.4.1" describes the previous version; its network, trial boot, rollback and EVO recall parts still apply.
 
 ## What changed
 
@@ -19,7 +19,15 @@ The ToneX One pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14)
 - There is no login on this port: anyone on the same network can change sounds. Uploading a new program still needs your key.
 - Commands for the pedal's flash, update mode and test probes are refused.
 - Command 0x5D is the Pi's own: what it can do, and A2-Full weights (`pi_main.c`).
-- Presets live in memory: the app's setlist is the copy that lasts. "Push" sends it again after a restart.
+- The Pi reports itself like an installed pedal: Save, Push and auto-save write its card.
+
+## Saving on the SD card
+
+The pedal's firmware saves to its boot flash. On the Pi a piece of memory stands in for that flash, so saving is instant and never stops the audio, and core 0 copies what changed to `store0.bin` and `store1.bin` (11.6 MB each) on the card. Each file is a whole state with a CRC per 4 KB. They are written in turn and the header goes last, so a power cut costs at most the save under way (`engine/pi_store.c`; `engine/test/store_test.c` cuts the power 400 times). The screen's "Presets:" line says when everything is on the card.
+
+Kept: presets, captures in both sizes, IRs, the MIDI map, the global settings, the output level and the preset last played. With saved presets the Pi starts playing, not in bypass. Two unusable files are set aside as `store0.bad` and `store1.bad`. Delete `store0.bin` and `store1.bin` to start afresh.
+
+"Between" on the screen is the longest piece of work between two audio blocks (messages, saving, preset changes). It must stay well under the 3 ms audio reserve.
 
 ## WiFi
 
@@ -46,7 +54,7 @@ Captures belong to their makers: keep them out of the repository.
 
 ## Not there yet
 
-Saving on the SD card, lower latency, more than 14 blocks, more reverbs (algorithmic and IR) and time-based effects. An A2-Full capture can't be read back from the Pi into the app.
+Lower latency, more than 14 blocks, more reverbs (algorithmic and IR) and time-based effects. An A2-Full capture can't be read back from the Pi into the app.
 
 ## Build and test (Linux)
 

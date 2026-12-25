@@ -18,7 +18,7 @@ extern "C" {
 enum {
     PI_CMD_PRESET = 0, PI_CMD_LEVEL = 1, PI_CMD_MIX = 2, PI_CMD_BYPASS = 3,
     PI_CMD_GATE = 4, PI_CMD_COMP, PI_CMD_DRIVE, PI_CMD_AMP, PI_CMD_CAB, PI_CMD_CHORUS,
-    PI_CMD_DELAY, PI_CMD_REVERB
+    PI_CMD_DELAY, PI_CMD_REVERB, PI_CMD_STEP /* keyboard only */
 };
 
 typedef struct {
@@ -28,7 +28,8 @@ typedef struct {
     char     name[PI_NAME_BYTES]; /* the preset's own name */
 } pi_status_t;
 
-/* `pool` is PI_POOL_BYTES, 64-byte aligned. Returns 1 when presets and the NAM capture loaded. */
+/* `pool` is PI_POOL_BYTES, 64-byte aligned. Returns 1 when presets and the NAM capture loaded.
+ * Presets are kept when pi_store_attach and pi_store_open came first (pi_store.h). */
 int  pi_engine_init(void *pool, size_t bytes);
 void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]); /* signed 24-bit */
 int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */

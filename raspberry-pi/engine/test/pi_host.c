@@ -1,5 +1,6 @@
 /* The Pi's engine and network link as a Linux program: the app can connect to it like to a Pi.
- * Usage: pi_host [port] [seconds]. Plays a test guitar through the engine at real-time speed. */
+ * Usage: pi_host [port] [seconds] [folder]: with a folder, two files there are the SD card.
+ * Plays a test guitar through the engine at real-time speed. */
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <math.h>
@@ -14,6 +15,7 @@
 #include <unistd.h>
 #include "pi_engine.h"
 #include "pi_link.h"
+#include "pi_store.h"
 
 #ifndef PI_HOST_SLOW
 #define PI_HOST_SLOW 250
@@ -41,6 +43,12 @@ static void *net(void *a) {
         usleep(500);
     }
 }
+static int g_fd[2] = { -1, -1 };
+static int rd(int f, uint32_t at, void *d, uint32_t n) { memset(d, 0, n); return pread(g_fd[f], d, n, at) >= 0; }
+static int wr(int f, uint32_t at, const void *d, uint32_t n) { return pwrite(g_fd[f], d, n, at) == (ssize_t)n; }
+static int sy(int f) { return fsync(g_fd[f]) == 0; }
+static void *card(void *a) { (void)a; uint32_t n = 0; for (;;) { int r = pi_store_step(); if (pi_store_saves() != n) { n = pi_store_saves(); printf("card: state %u saved\n", n); fflush(stdout); } usleep(r > 0 ? 200 : 20000); } return 0; }
+
 int main(int argc, char **argv) {
 #ifdef __x86_64__
     __builtin_ia32_ldmxcsr(0x9FC0); /* tiny numbers count as zero, as on the Pi */
@@ -49,6 +57,13 @@ int main(int argc, char **argv) {
     double secs = argc > 2 ? atof(argv[2]) : 1e9;
     void *pool = aligned_alloc(64, PI_POOL_BYTES);
     pi_set_serial(0x10000000u, 0x12345678u); pi_set_celsius(41);
+    if (argc > 3) {
+        static const pi_store_io_t io = { rd, wr, sy };
+        for (int f = 0; f < 2; f++) { char p[500]; snprintf(p, sizeof p, "%s/store%d.bin", argv[3], f); g_fd[f] = open(p, O_RDWR | O_CREAT, 0600); }
+        void *m = aligned_alloc(64, PI_STORE_BYTES); memset(m, 0, PI_STORE_BYTES); pi_store_attach(m);
+        printf("card: open %d\n", pi_store_open(&io));
+        pthread_t c; pthread_create(&c, 0, card, 0);
+    }
     if (!pi_engine_init(pool, PI_POOL_BYTES)) { puts("engine did not start"); return 1; }
     pthread_t t; pthread_create(&t, 0, net, 0);
     puts("ready"); fflush(stdout);
