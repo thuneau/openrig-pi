@@ -3851,6 +3851,17 @@ impl TonexMidi {
         self.is_pi
     }
 
+    /// How much of an upload goes out before waiting for an answer. A pedal has little room; the Pi
+    /// takes 64 KB at a time and the network holds the rest back, so waiting only costs time there.
+    fn chunks_per_barrier(&self) -> usize {
+        if self.is_pi { 128 } else { CHUNKS_PER_BARRIER }
+    }
+
+    /// The Pi didn't take an A2-Full capture: send the next one whole, even if it was sent before.
+    pub fn forget_sent_full(&mut self) {
+        self.full_sent.clear();
+    }
+
     /// Sends A2-Full weights to the Pi (once per connection) and returns their handle: 1,871 floats
     /// that load like an A2-Lite capture and stand for the Full one there (`raspberry-pi/engine/pi_nam.c`).
     fn store_full(&mut self, weights: &[f32]) -> Result<Vec<f32>> {
@@ -3867,7 +3878,7 @@ impl TonexMidi {
                 pack_7bit_into(chunk, &mut m);
                 m.push(0xF7);
                 self.output.send(&m)?;
-                if idx % CHUNKS_PER_BARRIER == CHUNKS_PER_BARRIER - 1 {
+                if idx % self.chunks_per_barrier() == self.chunks_per_barrier() - 1 {
                     self.output.barrier()?;
                 }
             }
@@ -4970,7 +4981,7 @@ impl TonexMidi {
                 m
             };
             self.output.send_paced(&msg, 350).map_err(|e| anyhow!("{e}"))?;
-            if idx % CHUNKS_PER_BARRIER == CHUNKS_PER_BARRIER - 1 {
+            if idx % self.chunks_per_barrier() == self.chunks_per_barrier() - 1 {
                 self.output.barrier().map_err(|e| anyhow!("{e}"))?;
             }
         }
@@ -5110,7 +5121,7 @@ impl TonexMidi {
                 m
             };
             self.output.send_paced(&msg, 450).map_err(|e| anyhow!("{e}"))?;
-            if idx % CHUNKS_PER_BARRIER == CHUNKS_PER_BARRIER - 1 {
+            if idx % self.chunks_per_barrier() == self.chunks_per_barrier() - 1 {
                 self.output.barrier().map_err(|e| anyhow!("{e}"))?;
             }
         }

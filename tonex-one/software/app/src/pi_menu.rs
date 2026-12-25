@@ -542,8 +542,8 @@ impl PiMenu {
             });
         });
         let now = match (s.cores, s.shared) {
-            (2, 1) => "This preset uses both: each plays part of the captures.",
-            (2, _) => "This preset has no second capture to share.",
+            (2, 1) => "This preset uses both: its two captures play side by side (Split A/B).",
+            (2, _) => "Only captures side by side (Split A/B) are shared. This preset is fastest on one core.",
             _ => "Everything plays on one core.",
         };
         ui.label(RichText::new(now).size(11.0).color(theme::MUTED));

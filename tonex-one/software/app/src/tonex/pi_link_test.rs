@@ -30,6 +30,92 @@ fn note(m: &TonexManager, what: &str) {
     println!("{what}: slot {} cpu {}% temp {:?} status {:?} error {:?}", m.active_slot, m.cpu_pct, m.temp_c, m.status, m.error);
 }
 
+/// Loads different captures again and again and looks in pi_host's log (`OPENRIG_PI_LOG`) which one plays.
+#[test]
+#[ignore = "needs a running pi_host"]
+fn every_load_takes() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let nam = std::env::var("OPENRIG_PI_NAM").unwrap();
+    let log = std::env::var("OPENRIG_PI_LOG").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let dir = std::env::temp_dir().join(format!("pi-loads-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = std::fs::read_to_string(&nam).unwrap();
+    // Copies that differ in one weight each, and their checksums as the Pi says them.
+    let mut files = Vec::new();
+    for k in 0..6u32 {
+        let mut root: serde_json::Value = serde_json::from_str(&text).unwrap();
+        fn tweak(v: &mut serde_json::Value, k: u32) {
+            match v {
+                serde_json::Value::Object(o) => o.iter_mut().for_each(|(name, v)| match v {
+                    serde_json::Value::Array(a) if name == "weights" && a.len() == full_len() => {
+                        let w = a[100].as_f64().unwrap();
+                        a[100] = serde_json::Value::from(w + 0.001 * k as f64);
+                    }
+                    v => tweak(v, k),
+                }),
+                serde_json::Value::Array(a) => a.iter_mut().for_each(|v| tweak(v, k)),
+                _ => {}
+            }
+        }
+        fn full_len() -> usize {
+            12_146
+        }
+        tweak(&mut root, k);
+        let path = dir.join(format!("cap{k}.nam"));
+        std::fs::write(&path, serde_json::to_string(&root).unwrap()).unwrap();
+        let w = tonex::extract_a2lite_with_meta(&path).unwrap().full.expect("still has A2-Full");
+        let raw: Vec<u8> = w.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let crc = !raw.iter().fold(!0u32, |s, &b| (0..8).fold(s ^ b as u32, |s, _| (s >> 1) ^ (0xEDB8_8320 & (s & 1).wrapping_neg())));
+        files.push((path.display().to_string(), crc));
+    }
+    assert!(files.windows(2).all(|w| w[0].1 != w[1].1));
+    let plays = || {
+        let t = std::fs::read_to_string(&log).unwrap();
+        let l = t.rsplit("plays [").next().unwrap();
+        (u32::from_str_radix(&l[..8], 16).unwrap(), u32::from_str_radix(&l[9..17], 16).unwrap())
+    };
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    if m.bypass {
+        m.apply(TonexIntent::ToggleBypass);
+    }
+    let mut seed: u32 = std::env::var("OPENRIG_PI_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(5);
+    let mut rnd = move |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    let mut want = [None, None];
+    let mut bad = 0;
+    let t0 = Instant::now();
+    for turn in 0..60 {
+        let (unit, k) = (rnd(2) as usize, rnd(6) as usize);
+        // sometimes into another slot, sometimes two loads close together
+        if rnd(4) == 0 {
+            let slot = rnd(5) as u8;
+            m.apply(TonexIntent::SelectSlot(slot));
+            run(&mut m, 0.8, |_| false);
+            want = [None, None];
+        }
+        let slot = m.active_slot;
+        m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: unit as u8, path: files[k].0.clone() });
+        want[unit] = Some(files[k].1);
+        let quick = rnd(4) == 0;
+        let ok = |p: (u32, u32)| want[0].is_none_or(|w| w == p.0) && want[1].is_none_or(|w| w == p.1);
+        run(&mut m, if quick { 0.05 } else { 9.0 }, |_| ok(plays()));
+        if !quick && !ok(plays()) {
+            bad += 1;
+            println!("{:.1}s turn {turn}: slot {slot} NAM {} cap{k}: wanted {want:08x?}, plays {:08x?}, error {:?}", t0.elapsed().as_secs_f32(), unit + 1, plays(), m.error);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(bad, 0);
+}
+
 #[test]
 #[ignore = "needs a running Pi or pi_host"]
 fn plays_through_the_app() {

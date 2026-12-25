@@ -5817,6 +5817,9 @@ impl TonexManager {
                 TonexEvent::AutosaveState(a) => self.on_autosave_state(a),
                 TonexEvent::SlotState { slot, state } => self.on_stored_preset(slot, state.as_deref()),
                 TonexEvent::PiFullStored(status) if status != 0 => {
+                    if let Some(dev) = self.device.as_mut() {
+                        dev.forget_sent_full();
+                    }
                     self.error = Some(match status {
                         1 => "The A2-Full capture arrived damaged. Load it again.".into(),
                         _ => "The Pi has no room for another A2-Full capture. Use A2-Lite here, or clear some presets.".to_string(),
@@ -8700,6 +8703,41 @@ impl TonexManager {
         }
     }
 
+    /// A capture the user loads or clears also goes into the slot's stashed edits. They are sent
+    /// to the pedal only once it has answered (`draft_replayed_slot`), which over a network can
+    /// come after the load, and would put the capture before it back.
+    fn draft_takes_nam(&mut self, slot: u8, unit: u8) {
+        let u = (unit & 1) as usize;
+        let blk = if u == 0 { FX_NAM1 } else { FX_NAM2 };
+        let idx = self.clamp_slot(slot) as usize;
+        let asset = self.nam_in(idx, unit);
+        let (fx, cal) = if slot == self.active_slot {
+            (self.fx[blk], self.nam_cal)
+        } else {
+            let p = &self.presets()[idx];
+            (p.fx[blk], p.nam_cal)
+        };
+        if let Some(d) = self.unsaved_drafts[idx].as_mut() {
+            d.nam[u] = asset;
+            d.fx[blk] = fx;
+            d.nam_cal = cal;
+        }
+    }
+
+    /// The same for the cabs of the preset that's playing.
+    fn draft_takes_cabs(&mut self) {
+        let idx = self.clamp_slot(self.active_slot) as usize;
+        let cur = self.live_snapshot();
+        if let Some(d) = self.unsaved_drafts[idx].as_mut() {
+            d.cab_ir = cur.cab_ir;
+            d.cab_ir_name = cur.cab_ir_name;
+            d.cab1_ir_long = cur.cab1_ir_long;
+            for b in [FX_CAB1, FX_CAB2] {
+                d.fx[b] = cur.fx[b];
+            }
+        }
+    }
+
     fn put_nam(&mut self, slot: u8, unit: u8, asset: NamAsset) {
         if slot == self.active_slot {
             self.live_nam[(unit & 1) as usize] = asset;
@@ -9795,6 +9833,7 @@ impl TonexManager {
                 self.put_nam(slot, 1, NamAsset::default());
                 self.nam2_ready = false;
                 self.fx[FX_NAM2].enabled = false;
+                self.draft_takes_nam(slot, 1);
                 if let Some(dev) = self.live_device() {
                     let _ = dev.clear_nam2(slot);
                 }
@@ -9825,6 +9864,7 @@ impl TonexManager {
                     if self.fx[blk].model == 0 {
                         self.fx[blk].model = def_model;
                     }
+                    self.draft_takes_cabs();
                 } else {
                     if let Some(p) = self.presets_mut().get_mut(slot as usize) {
                         if unit == 0 {
@@ -12265,6 +12305,7 @@ impl TonexManager {
     pub fn upload_file_unit(&mut self, slot: u8, nam_unit: u8, path_str: &str) -> bool {
         let slot = self.clamp_slot(slot);
         let ok = self.upload_file_unit_ex(slot, nam_unit, path_str, false);
+        self.draft_takes_nam(slot, nam_unit & 1);
         // A load into another slot makes the pedal play that one; into the active one it's an
         // edit, measured against the same saved preset as before.
         if ok && slot != self.active_slot {
@@ -12611,6 +12652,7 @@ impl TonexManager {
                 if long {
                     self.fx[FX_CAB2].enabled = false;
                 }
+                self.draft_takes_cabs();
             } else {
                 let p = &mut self.presets_mut()[slot as usize];
                 if unit == 0 {

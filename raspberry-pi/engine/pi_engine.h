@@ -20,7 +20,7 @@ enum {
     PI_CMD_PRESET = 0, PI_CMD_LEVEL = 1, PI_CMD_MIX = 2, PI_CMD_BYPASS = 3,
     PI_CMD_GATE = 4, PI_CMD_COMP, PI_CMD_DRIVE, PI_CMD_AMP, PI_CMD_CAB, PI_CMD_CHORUS,
     PI_CMD_DELAY, PI_CMD_REVERB, PI_CMD_STEP, /* keyboard only */
-    PI_CMD_DUAL /* self-test only: preset 1 with its capture twice */
+    PI_CMD_DUAL /* self-test only: preset 1 with its capture twice, side by side */
 };
 
 typedef struct {

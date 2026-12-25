@@ -53,11 +53,11 @@ int main(int argc, char **argv) {
     dsp_set_fx_param(FX_NAM2, 1, 40);
     run(400); /* warm */
 #define NEED(x, n) do { if (two ? (x) < (n) : (x) != 0) { bad = 1; fprintf(stderr, "FAIL: not shared as it should be\n"); } } while (0)
-    NEED(shared("in a row", 500), 490);
-    dsp_set_fx_out_vol(-1, FX_NAM2, 90); NEED(shared("in a row, with block volume", 300), 290);
-    dsp_set_fx_out_vol(-1, FX_NAM2, 64); run(200);
-    dsp_set_fx_param(FX_NAM2, 2, 70); NEED(shared("in a row, half mixed", 200), 190);
-    dsp_set_fx_param(FX_NAM2, 3, 20); shared("align delay (one core)", 200);
+    shared("in a row (one core)", 200);
+    dsp_set_fx_out_vol(-1, FX_NAM2, 90); 
+    dsp_set_fx_out_vol(-1, FX_NAM2, 64); run(100);
+    dsp_set_fx_param(FX_NAM2, 2, 70); 
+    dsp_set_fx_param(FX_NAM2, 3, 20); run(100);
     dsp_set_fx_param(FX_NAM2, 3, 0); run(200);
 
     split_cfg_t sp = dsp_state()->split;

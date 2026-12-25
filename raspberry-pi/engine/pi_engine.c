@@ -161,6 +161,11 @@ void pi_engine_command(unsigned op, unsigned v) {
         st->bypass = 0u;
         dsp_set_fx_enable(FX_NAM1, 1u);
         dsp_set_fx_enable(FX_NAM2, 1u);
+        split_cfg_t sp = st->split;
+        uint8_t lanes[FX_NUM_BLOCKS];
+        memcpy(lanes, st->block_lane, sizeof lanes);
+        sp.enabled = 1u; /* side by side */
+        dsp_set_split_cfg(&sp, lanes);
     }
     else if (op == PI_CMD_LEVEL && v <= 16u) g_level = v;
     else if (op == PI_CMD_MIX && v <= 127u) { dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v); pi_main_blocks_changed(); }
