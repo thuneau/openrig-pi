@@ -81,12 +81,13 @@ fn set_eq(p: &mut TonexPreset, model: u8, bass: u8, mid: u8, treble: u8, presenc
     p.fx[FX_EQ].p = [bass, mid, treble, presence];
 }
 
-/// Builds the 16-slot "Showcase" guitar & bass rig setlist.
+/// The 16-slot "Showcase" guitar & bass rig setlist: the one below as thuneau set it up by ear on a
+/// Raspberry Pi, with its lush reverbs. A setlist exported from the app, without its empty slots.
 pub fn showcase_setlist() -> TonexSetlist {
     let mut set = showcase_as_written();
-    for p in &mut set.slots {
-        p.fx[FX_DELAY].p[0] = delay_on_todays_scale(p);
-        level_with_the_others(p);
+    // The test below reads it too, so it can't be unreadable in a release.
+    if let Ok(slots) = serde_json::from_str(include_str!("../assets_showcase.json")) {
+        set.slots = slots;
     }
     set
 }
@@ -100,38 +101,6 @@ fn delay_on_todays_scale(p: &TonexPreset) -> u8 {
     }
     let sub = pod_midi::tonex::fx_sub_model(FX_DELAY, d.model);
     pod_midi::tonex::delay_p0_for_ms_sdram(sub, pod_midi::tonex::delay_time_ms(sub, d.p[0]))
-}
-
-/// Two presets were written so loud that the output clipped: the fuzz of one sends out full scale
-/// whatever comes in, and the amp of the other is on the edge without it. Measured, they now sit
-/// with the other leads (about -20 LUFS for a guitar at -27 dBFS).
-fn level_with_the_others(p: &mut TonexPreset) {
-    match p.name.as_str() {
-        "Soaring Echo Lead" => {
-            p.v16_extras.set_unity_drive(true); // "Unity Output Scale": Level 50 % = as loud as the guitar
-            p.fx[FX_DRIVE].p[2] = 66;
-            p.volume = 64;
-        }
-        "Smooth Overdrive Lead" => p.volume = 58,
-        _ => {}
-    }
-}
-
-/// The same for a saved one, if nobody has changed those settings.
-pub fn repair_showcase_levels(slots: &mut [TonexPreset]) {
-    let written = showcase_as_written();
-    for p in slots {
-        let same = |w: &&TonexPreset| {
-            w.name == p.name
-                && w.volume == p.volume
-                && w.fx[FX_DRIVE] == p.fx[FX_DRIVE]
-                && w.fx[FX_NAM1] == p.fx[FX_NAM1]
-                && w.v16_extras.flags == p.v16_extras.flags
-        };
-        if written.slots.iter().any(|w| same(&w)) {
-            level_with_the_others(p);
-        }
-    }
 }
 
 /// Puts right a showcase preset saved with the old numbers, if its delay is still as it came.
@@ -564,21 +533,19 @@ mod tests {
 }
 
 #[cfg(test)]
-mod level_tests {
+mod shipped_tests {
     use super::*;
 
     #[test]
-    fn the_loud_presets_are_put_right_unless_someone_changed_them() {
-        let fresh = showcase_setlist().slots;
-        let mut saved = showcase_as_written().slots;
-        saved[10].volume = 70; // someone's own
-        repair_showcase_levels(&mut saved);
-        assert_eq!((saved[13].volume, saved[13].fx[FX_DRIVE], saved[13].v16_extras), (fresh[13].volume, fresh[13].fx[FX_DRIVE], fresh[13].v16_extras));
-        assert!(saved[13].v16_extras.unity_drive() && fresh[10].volume == 58);
-        assert_eq!(saved[10].volume, 70);
-        assert_eq!(saved[11].volume, 72, "the others stay");
-        let once = saved[13].volume;
-        repair_showcase_levels(&mut saved);
-        assert_eq!(saved[13].volume, once);
+    fn the_shipped_showcase_loads_whole_and_fits_a_tonex() {
+        let (now, before) = (showcase_setlist().slots, showcase_as_written().slots);
+        assert_eq!(now.len(), 16);
+        assert!(now.iter().zip(&before).all(|(a, b)| a.name == b.name));
+        assert_eq!(now[6].v16_extras.fx_ext_p[FX_REVERB][2], 6, "Ambient Shimmer plays Lush Sky");
+        for p in &now {
+            assert!(p.capture_path.is_none() && p.nam2_capture_path.is_none() && p.cab1_ir_path.is_none() && p.cab2_ir_path.is_none());
+            assert_eq!(serde_json::to_value(p).unwrap()["fx"].as_array().unwrap().len(), 14);
+            assert!(p.eq_cut_ext.is_empty());
+        }
     }
 }

@@ -8,7 +8,7 @@ First public version.
 
 - Up to 20 blocks in a chain: two amps, two cabs and 16 effects.
 - Fixed: after switching the Pi off and on, a preset could come back as it was before the last save.
-- Two Showcase presets were so loud that they clipped: Soaring Echo Lead (the Big Pi Fuzz) and Smooth Overdrive Lead.
+- The Showcase presets are set up anew for the Pi and its lush reverbs, and none of them clips any more.
 
 ## Before
 

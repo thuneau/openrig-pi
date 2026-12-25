@@ -1766,7 +1766,11 @@ impl PresetBank {
         }
         for sl in &mut self.setlists {
             crate::tonex_artists::repair_showcase_delays(&mut sl.slots);
-            crate::tonex_artists::repair_showcase_levels(&mut sl.slots);
+            for p in &mut sl.slots {
+                for b in (TONEX_BLOCKS..FX_NUM_BLOCKS).filter(|&b| extra_block_unused(b, &p.fx[b])) {
+                    p.eq_cut_ext.set(pod_midi::tonex::TonexEqBlockCut::off(b as u8)); // left by a deleted block
+                }
+            }
             if sl.slots.len() < LEGACY_NUM_SLOTS {
                 sl.slots.resize_with(LEGACY_NUM_SLOTS, TonexPreset::default);
             } else if sl.slots.len() > MAX_NUM_SLOTS {
@@ -7263,6 +7267,9 @@ impl TonexManager {
         self.fx = st.blocks;
         for b in (0..FX_NUM_BLOCKS).filter(|&b| is_extra_block(b)) {
             self.removed_blocks[b] = extra_block_unused(b, &self.fx[b]);
+            if self.removed_blocks[b] {
+                self.eq_cut_ext.set(pod_midi::tonex::TonexEqBlockCut::off(b as u8)); // left by a deleted block
+            }
         }
         self.gain = st.blocks[FX_NAM1].p[0];
         self.bass = st.blocks[FX_EQ].p[0];
