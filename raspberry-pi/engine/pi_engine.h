@@ -12,7 +12,7 @@ extern "C" {
 
 #define PI_BLOCK        24u /* samples per block, half a millisecond: engine.mk builds the firmware for it */
 #define PI_BLOCK_US     500u
-#define PI_POOL_BYTES   (40u * 1024u * 1024u) /* 6 MB for the riff recorder, 1.4 MB for the lush reverbs, the rest stands in for the pedal's external RAM */
+#define PI_POOL_BYTES   (48u * 1024u * 1024u) /* 6 MB for the riff recorder, some 8 MB for the Pi's own effects, the rest stands in for the pedal's external RAM */
 #define PI_NAME_BYTES   20u
 
 /* Same numbers as the signed network commands (rig.cjs). */

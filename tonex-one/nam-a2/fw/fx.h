@@ -386,9 +386,10 @@ void fx_delay_set_kill_dry(int inst, uint8_t mode);
 void fx_process_delay_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en);
 void fx_reverb_set_ext_p(int inst, uint8_t mod_cc, uint8_t drip_cc);
 #ifdef OPENRIG_PI
-/* The block's other two extra settings. alg 1..3 on types Hall, Studio Plate and Studio Room plays the
- * Pi's Lush Hall, Lush Plate or Lush Room; drip_cc is their pre-delay. A pedal plays the type itself. */
-void fx_reverb_set_alg(int inst, uint8_t alg, uint8_t bass_cc);
+/* The block's other two extra settings. alg 1..6 on types Hall, Studio Plate, Studio Room, Cloud, Ambient
+ * Shimmer and Shimmer Plate plays the Pi's Lush Hall, Plate, Room, Bloom, Choir or Sky (fx_lush.h). drip_cc
+ * is their pre-delay, own_cc the type's own knob. A pedal plays the type itself. */
+void fx_reverb_set_alg(int inst, uint8_t alg, uint8_t own_cc);
 #endif
 void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en);
 int  fx_delay_has_tail(int inst);

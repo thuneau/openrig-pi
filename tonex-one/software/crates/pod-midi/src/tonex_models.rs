@@ -42,7 +42,8 @@ pub const DELAY_MODELS: [&str; 8] =
     ["Tape Stereo", "Ping-Pong", "Crisp Digital", "Analog BBD", "Modulated Delay", "Slapback", "4-Tap Modulated", "Reverse"];
 /// The Pi's own reverbs (`raspberry-pi/engine/fx_lush.c`): the type each one is stored as, which is what
 /// a pedal plays instead, and its name. The block's third extra setting is the number here plus 1.
-pub const LUSH_REVERBS: [(u8, &str); 3] = [(0, "Lush Hall"), (5, "Lush Plate"), (3, "Lush Room")];
+pub const LUSH_REVERBS: [(u8, &str); 6] =
+    [(0, "Lush Hall"), (5, "Lush Plate"), (3, "Lush Room"), (6, "Lush Bloom"), (4, "Lush Choir"), (7, "Lush Sky")];
 
 /// Which of [`LUSH_REVERBS`] a reverb of type `sub` with these extra settings is.
 pub fn lush_reverb(sub: u8, extra: [u8; 4]) -> Option<usize> {
@@ -52,7 +53,7 @@ pub fn lush_reverb(sub: u8, extra: [u8; 4]) -> Option<usize> {
 
 /// What its Decay knob means, in seconds (middle notes, about).
 pub fn lush_decay_secs(i: usize, knob: u8) -> f32 {
-    let (from, to) = [(0.6f32, 18.0f32), (0.4, 8.0), (0.15, 2.1)][i];
+    let (from, to) = [(0.6f32, 18.0f32), (0.4, 8.0), (0.15, 2.1), (1.0, 25.0), (0.8, 18.0), (1.0, 20.0)][i];
     from * (to / from).powf(f32::from(knob.min(127)) / 127.0)
 }
 

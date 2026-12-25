@@ -28,7 +28,7 @@ static void reverb(int blk, int type, int alg, int decay) {
     dsp_set_fx_model((uint8_t)blk, (uint8_t)type);
     dsp_set_fx_ext_p(-1, (uint8_t)blk, e);
     dsp_set_fx_param((uint8_t)blk, 0, (uint8_t)decay); dsp_set_fx_param((uint8_t)blk, 1, 40);
-    dsp_set_fx_param((uint8_t)blk, 2, 127); dsp_set_fx_param((uint8_t)blk, 3, 127);
+    dsp_set_fx_param((uint8_t)blk, 2, 127); dsp_set_fx_param((uint8_t)blk, 3, alg == LUSH_SKY ? 0 : 127);
     dsp_set_fx_enable((uint8_t)blk, 1);
 }
 /* Seconds until the tail is 40 dB down. */
@@ -46,14 +46,14 @@ int main(void) {
     st->bypass = 0;
     for (int b = 0; b < FX_NUM_BLOCKS; b++) dsp_set_fx_enable((uint8_t)b, 0);
     play(200, 0);
-    static const int type[3] = { 0, 5, 3 };
-    float t[3];
-    for (int a = 1; a <= 3; a++) {
+    static const int type[LUSH_TYPES] = { 0, 5, 3, 6, 4, 7 };
+    float t[LUSH_TYPES];
+    for (int a = 1; a <= LUSH_TYPES; a++) {
         reverb(FX_REVERB, type[a - 1], a, 64);
         t[a - 1] = tail();
         const float want = fx_lush_decay(a, 64.0f / 127.0f) * 40.0f / 60.0f;
         printf("%-10s 40 dB in %.2f s (asked for %.2f)\n", fx_lush[a - 1].name, t[a - 1], want);
-        CHECK(t[a - 1] > 0.45f * want && t[a - 1] < 1.4f * want, "decay");
+        CHECK(t[a - 1] > 0.45f * want && t[a - 1] < 1.4f * want + (a == LUSH_BLOOM ? 0.7f : 0.0f), "decay");
     }
     /* a setting meant for another type does nothing */
     reverb(FX_REVERB, 1, 1, 64); const float plain = tail(); reverb(FX_REVERB, 1, 0, 64); CHECK(fabsf(tail() - plain) < 0.05f, "Plate is not Lush Hall");
@@ -65,8 +65,11 @@ int main(void) {
     /* turned off, the tail rings on; nothing jumps */
     play(1000, 1); const float before = play(20, 1); dsp_set_fx_enable(FX_REVERB, 0); const float ring = play(100, 0);
     CHECK(ring > before - 25.0f, "the tail rings on: %.1f after %.1f", ring, before);
+    { /* Sky, everything up, for each interval: climbs, and still ends */
+        for (int iv = 0; iv < 4; iv++) { reverb(FX_REVERB, 7, LUSH_SKY, 64); dsp_set_fx_param(FX_REVERB, 3, 127); dsp_set_rev_ext(-1, (uint8_t)iv); play(2000, 1); const float a = play(200, 1); CHECK(a < 6.0f, "sky is loud: %.1f", a); play(16000, 0); const float z = play(200, 0); CHECK(z < a - 25.0f, "sky doesn't end: %.1f after %.1f", z, a); }
+    }
     /* every type after every other, in the middle of the sound */
-    for (int i = 0; i < 400; i++) { const int a = rand() % 4; reverb(FX_REVERB, a ? type[a - 1] : rand() % 8, a, rand() % 128); const float l = play(1 + rand() % 60, rand() % 2); CHECK(l < 6.0f, "loud: %.1f", l); }
+    for (int i = 0; i < 400; i++) { const int a = rand() % (LUSH_TYPES + 1); reverb(FX_REVERB, a ? type[a - 1] : rand() % 8, a, rand() % 128); const float l = play(1 + rand() % 60, rand() % 2); CHECK(l < 6.0f, "loud: %.1f", l); }
     /* presets with and without it */
     reverb(FX_REVERB, 0, 1, 100); dsp_save_params_to_slot(0); reverb(FX_REVERB, 5, 2, 40); dsp_save_params_to_slot(1);
     for (int i = 0; i < 60; i++) { dsp_select_slot(i % 4); play(1 + rand() % 200, 1); }

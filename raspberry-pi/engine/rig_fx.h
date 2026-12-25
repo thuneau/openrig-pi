@@ -20,7 +20,8 @@ typedef struct {
     rig_fx_knob_t knob[RIG_FX_KNOBS];
     /* Sets up zeroed memory. 48 kHz. */
     void (*start)(void *memory);
-    /* n <= RIG_FX_BLOCK samples of stereo in, the effect alone out. Knobs in their units; they may jump. */
+    /* n samples of stereo in, the effect alone out; n is the same every time and <= RIG_FX_BLOCK. Knobs are
+     * in their units and may jump. */
     void (*process)(void *memory, const float *in_l, const float *in_r, float *out_l, float *out_r,
                     unsigned n, const float knob[RIG_FX_KNOBS]);
 } rig_fx_t;

@@ -283,15 +283,23 @@ fn unified_reverb_picker(
         ui.horizontal_wrapped(|ui| {
             inline_label(ui, RichText::new("Lush (Pi):").size(11.5).color(theme::MUTED));
             let mut now = lush.unwrap_or(usize::MAX);
-            for (i, (_, name)) in tm::LUSH_REVERBS.iter().enumerate() {
+            const WHAT: [&str; 6] = [
+                "A large, deep hall whose tail keeps moving",
+                "Dense from the first moment, bright and smooth",
+                "A short, natural room: also good beside a longer reverb",
+                "Swells in behind the note instead of answering at once",
+                "The tail sings: pick the vowel, and Modulation lets it wander",
+                "The tail climbs in octaves or fifths while it dies away",
+            ];
+            for (i, (sub, name)) in tm::LUSH_REVERBS.iter().enumerate() {
                 chip_value(ui, &mut now, i, *name, theme::CYAN)
-                    .on_hover_text("Full-quality stereo reverb with a slowly moving tail. On a ToneX this preset plays the standard type instead.");
+                    .on_hover_text(format!("{}. On a ToneX this preset plays {} instead.", WHAT[i], tm::REVERB_MODELS[*sub as usize]));
             }
             if now != usize::MAX && Some(now) != lush {
                 let model = fx_encode_model(blk, FX_REVERB, tm::LUSH_REVERBS[now].0);
                 out.push(Intent::Tonex(TonexIntent::SetFxModel { block: blk, model }));
-                // Between lush types the other settings stay; a spring's Drip isn't a pre-delay.
-                let params = if lush.is_some() { [extra[0], extra[1], now as u8 + 1, extra[3]] } else { [0, 0, now as u8 + 1, 0] };
+                // Between lush types movement and pre-delay stay; a spring's Drip isn't a pre-delay.
+                let params = if lush.is_some() { [extra[0], extra[1], now as u8 + 1, 0] } else { [0, 0, now as u8 + 1, 0] };
                 out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params }));
             }
         });
@@ -7446,7 +7454,7 @@ fn block_inspector_card(
                     }
                     let p3 = match sub_m {
                         2 => "Dwell / Width",
-                        4 => "Shimmer Amount",
+                        4 if lush.is_none() => "Shimmer Amount",
                         7 => "Shimmer",
                         _ => "Stereo Width",
                     };
@@ -7478,13 +7486,15 @@ fn block_inspector_card(
                             |v| if v == 0 { "Default".into() } else { format!("{:.0} ms", f32::from(v - 1) * 250.0 / 126.0) },
                             out,
                         );
-                        v148_ext_p_slider(
-                            ui, tonex, blk, 3, "Bass decay",
-                            "How long the lows ring compared with the rest: 1.0 x is the same",
-                            0,
-                            |v| if v == 0 { "Default".into() } else { format!("{:.1} x", 0.4 + f32::from(v - 1) * 2.1 / 126.0) },
-                            out,
-                        );
+                        let part = |v: u8| f32::from(v - 1) / 126.0;
+                        let (name, help, fmt): (_, _, Box<dyn Fn(u8) -> String>) = match lush {
+                            Some(3) => ("Swell", "How long the reverb takes to come up", Box::new(move |v| format!("{:.2} s", 0.1 + part(v) * 1.9))),
+                            Some(4) => ("Vowel", "From oo through ah to ee, and anything in between", Box::new(move |v| {
+                                ["oo", "oh", "ah", "eh", "ee"][(part(v) * 4.0).round() as usize].into()
+                            })),
+                            _ => ("Bass decay", "How long the lows ring compared with the rest: 1.0 x is the same", Box::new(move |v| format!("{:.1} x", 0.4 + part(v) * 2.1))),
+                        };
+                        v148_ext_p_slider(ui, tonex, blk, 3, name, help, 0, |v| if v == 0 { "Default".into() } else { fmt(v) }, out);
                     }
                     if sub_m == 2 || sub_m >= 5 || lush.is_some() {
                         v143_ext_p_slider(
