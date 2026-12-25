@@ -66,6 +66,7 @@ int main(int argc, char **argv) {
     }
     if (!pi_engine_init(pool, PI_POOL_BYTES)) { puts("engine did not start"); return 1; }
     pthread_t t; pthread_create(&t, 0, net, 0);
+    const long slow = getenv("PI_HOST_SLOWMO") ? atol(getenv("PI_HOST_SLOWMO")) : 1; /* for builds with checks in them */
     puts("ready"); fflush(stdout);
     int32_t in[48], out[96]; float line[300] = { 0 }; int p = 0; unsigned r = 1; long f = 0;
     struct timespec a; clock_gettime(CLOCK_MONOTONIC, &a);
@@ -83,7 +84,7 @@ int main(int argc, char **argv) {
         if (b % 2000 == 1999) { printf("t=%ld DSP %.1f%% output peak %.3f\n", b, cost / 20000.0, peak); fflush(stdout); cost = peak = 0; }
         for (;;) {
             struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n);
-            if ((n.tv_sec - a.tv_sec) * 1000 + (n.tv_nsec - a.tv_nsec) / 1000000 > b) break;
+            if ((n.tv_sec - a.tv_sec) * 1000 + (n.tv_nsec - a.tv_nsec) / 1000000 > b * slow) break;
             struct timespec x, y; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &x);
             int did = pi_engine_idle();
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &y);
