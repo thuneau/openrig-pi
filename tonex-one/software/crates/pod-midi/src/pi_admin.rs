@@ -16,6 +16,7 @@ const KEEP: u8 = 18;
 const RESTART: u8 = 19;
 const PAIR: u8 = 20;
 const HELLO: u8 = 21;
+const AUDIO: u8 = 22;
 /// In every Pi 4 image.
 const IMAGE_MARK: &[u8] = b"OpenRigPi4:image:v1";
 /// What the Pi takes in one upload.
@@ -142,6 +143,42 @@ const QUICK: Duration = Duration::from_secs(5);
 pub fn status(host: &str) -> Res<PiStatus> {
     let b = http(host, "/status.json", None, QUICK, &|_| {})?;
     serde_json::from_slice(&b).map_err(|_| "The Pi's status isn't readable".into())
+}
+
+/// The USB audio interface on the Pi (v0.10.0).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct PiAudio {
+    /// "playing", "none", "driver-mode" (it only speaks its maker's own language now) or "unsupported".
+    pub state: String,
+    pub name: String,
+    /// USB vendor and product, "2a39:3fb0".
+    pub id: String,
+    pub ins: u32,
+    pub outs: u32,
+    pub inbits: u32,
+    pub outbits: u32,
+    /// The guitar's input, from 1.
+    pub input: u32,
+    /// Bit 0 = outputs 1 and 2, bit 1 = 3 and 4...
+    pub pairs: u32,
+    /// The highest level at each input since the last question, 0 to 8388607.
+    pub peaks: Vec<u32>,
+}
+
+pub fn audio(host: &str) -> Res<PiAudio> {
+    let b = http(host, "/audio.json", None, QUICK, &|_| {})?;
+    serde_json::from_slice(&b).map_err(|_| "The Pi's answer about its interface isn't readable".into())
+}
+
+/// Which input is the guitar and which outputs play. The Pi remembers it for this interface.
+pub fn set_audio(host: &str, key: &OwnerKey, id: &str, input: u32, pairs: u32) -> Res<()> {
+    command(host, key, AUDIO, format!("{id} {input} {pairs}").as_bytes(), QUICK, &|_| {}).map_err(|e| plain(e, "this input and output"))
+}
+
+/// What the interface says about itself, for finding out why one doesn't work.
+pub fn usb_details(host: &str) -> Res<String> {
+    http(host, "/usb", None, QUICK, &|_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 fn nonce(host: &str) -> Res<[u8; 32]> {
@@ -315,6 +352,18 @@ mod tests {
         keep(&host, &key).unwrap();
         let other = OwnerKey::from_seed(&[7u8; 32]).unwrap();
         assert!(!is_paired(&host, &other).unwrap());
+        let a = audio(&host).unwrap();
+        println!("{a:?}");
+        assert_eq!((a.state.as_str(), a.name.as_str(), a.ins, a.outs), ("playing", "RME Babyface Pro", 12, 12));
+        set_audio(&host, &key, &a.id, 3, 3).unwrap();
+        let b = audio(&host).unwrap();
+        assert_eq!((b.input, b.pairs, b.peaks.len()), (3, 3, 12));
+        for (id, i, p) in [(a.id.as_str(), 13, 1), (&a.id, 0, 1), (&a.id, 1, 0), (&a.id, 1, 64), ("2708:0006", 1, 1)] {
+            assert!(set_audio(&host, &key, id, i, p).is_err(), "{id} {i} {p}");
+        }
+        assert!(set_audio(&host, &other, &a.id, 1, 1).is_err());
+        assert_eq!(audio(&host).unwrap().input, 3);
+        assert!(usb_details(&host).unwrap().starts_with("2a39:3fb0 \"RME Babyface Pro\""));
         if let Ok(f) = std::env::var("OPENRIG_PI_IMAGE") {
             let img = std::fs::read(f).unwrap();
             command(&host, &key, UPLOAD, &img, Duration::from_secs(60), &|_| {}).unwrap();

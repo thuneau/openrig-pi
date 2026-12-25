@@ -70,14 +70,14 @@ static bool Capture(Profile p)
 	saved=p;state="saved";
 	return true;
 }
-static void Init(CDeviceNameService &devices)
+static void Init(CUSBAudioStreamingDevice *stream)
 {
-	auto stream=static_cast<CUSBAudioStreamingDevice*>(devices.GetDevice("uaudio1-1",FALSE));
-	if(!stream)return;
+	dev=nullptr;state="none";
 	auto desc=stream->GetDevice()->GetDeviceDescriptor();
 	if(!desc || desc->idVendor!=0x2708 || desc->idProduct!=6)return;
 	dev=stream;revision=desc->bcdDevice;
 	if(!Remote::Mount()){state="no-card";return;}
+	saved={};
 	for(unsigned i=0;i<2;i++){
 		Profile p;
 		if(LoadFile(i,p) && p.sequence>saved.sequence)saved=p;

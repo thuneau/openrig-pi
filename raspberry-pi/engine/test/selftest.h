@@ -136,6 +136,13 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 	Remote::LoadOwners();
 	log->Write("nettest",LogNotice,"presets: %s",Card::state);
 	if(Card::open) new Card::Task;
+	{ // a pretend interface, to try the choice of input and outputs
+		static const u8 config[]={9,2,18,0,1,1,0,128,50,9,4,1,1,1,1,2,32,0};
+		static int device;
+		Interface::Load();
+		usb_device_found(&device,0x2a39,0x3fb0,"RME","Babyface Pro",config,sizeof config,0);
+		Interface::Using(Interface::seen[0],12,12,24,24);
+	}
 	unsigned h=0,write=0;
 	bool was=false;
 	for(unsigned n=0;;n++)
@@ -153,6 +160,9 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 		if(strcmp(shown,Remote::Code())) {strcpy(shown,Remote::Code());log->Write("nettest",LogNotice,"code [%s]",shown);}
 		if(Link::connected!=was) {was=Link::connected;log->Write("nettest",LogNotice,was?"app connected":"app gone");}
 		if(n%200==0) snprintf_status();
+		Peak(Interface::peaks[2],600000+(n*997)%2000000);for(unsigned c=0;c<12;c++) Peak(Interface::peaks[c],200+37*c);
+		static unsigned io=~0u;
+		if(io!=(Interface::input<<16 | Interface::pairs)) {io=Interface::input<<16 | Interface::pairs;log->Write("nettest",LogNotice,"guitar in %u, outputs %x",Interface::input+1,Interface::pairs);}
 		if(n%2000==0) {pi_status_t s=Status();log->Write("nettest",LogNotice,"%u blocks, slot %u %s nam %u, %s, save %u",n,s.slot,s.name,s.nam_ready,Card::state,pi_store_saves());}
 	}
 }

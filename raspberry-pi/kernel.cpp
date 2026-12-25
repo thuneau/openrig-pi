@@ -27,7 +27,7 @@ CKernel::CKernel (void)
 :	m_Screen (m_Options.GetWidth (), m_Options.GetHeight ()),
 	m_Timer (&m_Interrupt),
 	m_Logger (m_Options.GetLogLevel (), &m_Timer),
-	m_USBHCI (&m_Interrupt, &m_Timer, FALSE)
+	m_USBHCI (&m_Interrupt, &m_Timer, TRUE)	// plug and play
 {
 	m_ActLED.Blink (5);	// show we are alive
 }
@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.9.0"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.10.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
@@ -175,6 +175,25 @@ struct Audio
 	alignas(64) unsigned head=0,tail=0,rx=0,tx=0,inPeak=0,outPeak=0;
 	unsigned underruns=0,dropped=0,malformed=0,level=0;
 	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0,between=0;
+	unsigned write=0,read=0; // places in slots
+	bool primed=false;
+	// Core 0's side, from the USB interrupt or, without an interface, from the Silence task.
+	void In (s32 v)
+	{
+		if(head-tail>=768) {++dropped;return;}
+		slots[write/48].in[write%48]=v;
+		write=(write+1)%768;
+		Store(head,head+1);
+	}
+	void Wake () {asm volatile("dsb ishst\nsev" ::: "memory");}
+	void Out (s32 &left,s32 &right)
+	{
+		auto pair=&slots[read/48].out[2*(read%48)];
+		left=pair[0];right=pair[1];
+		read=(read+1)%768;
+		Store(tail,tail+1);
+	}
+	void Drain () {s32 l,r;while(Load(done)-tail>0) Out(l,r);primed=false;} // before a new start: no old sound, no extra delay
 };
 static Audio audio;
 
@@ -230,57 +249,131 @@ private:
 	}
 };
 
+#include "pcm.h"
 class Monitor final : public CUSBSoundBaseDevice
 {
 public:
-	Monitor (): CUSBSoundBaseDevice(48000,DeviceModeTXRX) {}
+	Monitor (unsigned device,unsigned rx,unsigned tx): CUSBSoundBaseDevice(48000,DeviceModeTXRX,device),rxBytes(rx),txBytes(tx) {}
 private:
-	unsigned write=0,read=0;
-	bool primed=false;
-	void PutChunk(const u32 *p,unsigned count) override
-	{
-		if(count%4){++audio.malformed;return;}
-		unsigned h=Load(audio.head),t=Load(audio.tail);
-		for(unsigned i=0;i<count;i+=4)
-		{
-			++audio.rx;
-			if(h-t>=768){++audio.dropped;continue;}
-			s32 v=static_cast<s32>(p[i]);
-			Peak(audio.inPeak,v);
-			audio.slots[write/48].in[write%48]=v;
-			write=(write+1)%768;
-			++h;
-		}
-		audio.level=h-t;
-		Store(audio.head,h);
-		asm volatile("dsb ishst\nsev" ::: "memory");
-	}
-	unsigned GetChunk(u32 *p,unsigned count) override
-	{
-		if(count%4){++audio.malformed;return 0;}
-		unsigned t=Load(audio.tail),ready=Load(audio.done)-t;
-		if(!primed && Load(audio.head)-t>=144 && ready>=96) primed=true;
-		if(primed && ready<count/4){++audio.underruns;primed=false;}
-		for(unsigned i=0;i<count;i+=4)
-		{
-			s32 left=0,right=0;
-			if(primed)
-			{
-				auto pair=&audio.slots[read/48].out[2*(read%48)];
-				left=pair[0];right=pair[1];
-				read=(read+1)%768;
-				++t;
-			}
-			Peak(audio.outPeak,left);Peak(audio.outPeak,right);
-			p[i]=left;p[i+1]=right;p[i+2]=p[i+3]=0;
-			++audio.tx;
-		}
-		Store(audio.tail,t);
-		return count;
-	}
+	const unsigned rxBytes,txBytes;
+	void PutChunk(const s16 *p,unsigned count) override {Take(p,count);}
+	void PutChunk(const u32 *p,unsigned count) override {Take(p,count);}
+	unsigned GetChunk(s16 *p,unsigned count) override {return Give(p,count);}
+	unsigned GetChunk(u32 *p,unsigned count) override {return Give(p,count);}
+	void Take(const void *p,unsigned count);
+	unsigned Give(void *p,unsigned count);
 };
 #include "remote.h"
 #include "store.h"
+#include "interface.h"
+
+void Monitor::Take(const void *p,unsigned count)
+{
+	const unsigned channels=GetHWRXChannels(),guitar=Load(Interface::input);
+	if(!channels || count%channels){++audio.malformed;return;}
+	for(unsigned i=0;i<count;i+=channels)
+	{
+		s32 v=0;
+		for(unsigned c=0;c<channels;c++)
+		{
+			const s32 x=Pcm::Get(p,i+c,rxBytes);
+			if(c==guitar) v=x;
+			if(c<Interface::maxChannels) Peak(Interface::peaks[c],x);
+		}
+		++audio.rx;
+		Peak(audio.inPeak,v);
+		audio.In(v);
+	}
+	audio.level=audio.head-Load(audio.tail);
+	audio.Wake();
+}
+unsigned Monitor::Give(void *p,unsigned count)
+{
+	const unsigned channels=GetHWTXChannels(),pairs=Load(Interface::pairs);
+	if(!channels || count%channels){++audio.malformed;return 0;}
+	const unsigned ready=Load(audio.done)-audio.tail;
+	if(!audio.primed && Load(audio.head)-audio.tail>=144 && ready>=96) audio.primed=true;
+	if(audio.primed && ready<count/channels){++audio.underruns;audio.primed=false;}
+	for(unsigned i=0;i<count;i+=channels)
+	{
+		s32 left=0,right=0;
+		if(audio.primed) audio.Out(left,right);
+		Peak(audio.outPeak,left);Peak(audio.outPeak,right);
+		for(unsigned c=0;c<channels;c++) Pcm::Put(p,i+c,txBytes,Pcm::Out(c,pairs,left,right));
+		++audio.tx;
+	}
+	return count;
+}
+// Without an interface the engine goes on playing silence, so that the app can still work on presets.
+class Silence final : public CTask
+{
+public:
+	bool on=true;
+	void Run () override
+	{
+		unsigned last=CTimer::GetClockTicks();
+		for(;;)
+		{
+			CScheduler::Get()->MsSleep(2);
+			const unsigned now=CTimer::GetClockTicks();
+			if(!on || now-last>50000) {last=now;continue;}
+			for(;now-last>=1000;last+=1000)
+			{
+				s32 l,r;
+				while(Load(audio.done)-audio.tail>0) audio.Out(l,r);
+				if(audio.head-audio.tail>240) continue;
+				for(unsigned i=0;i<48;i++) audio.In(0);
+				audio.Wake();
+			}
+		}
+	}
+};
+// Plugging in and pulling out. Attach() gives the stream of the first device with inputs and outputs.
+static Silence *silence;
+static Monitor *monitor;
+static const void *failed; // didn't start: leave it alone until something is plugged in or out
+static unsigned tries;
+static void Attach (CLogger *log)
+{
+	for(unsigned d=0;d<4 && !monitor;d++)
+	{
+		CUSBAudioStreamingDevice *in=nullptr,*out=nullptr;
+		for(unsigned k=1;k<9;k++)
+		{
+			CString id;
+			id.Format("uaudio%u-%u",d+1,k);
+			auto s=static_cast<CUSBAudioStreamingDevice *>(CDeviceNameService::Get()->GetDevice(id,FALSE));
+			if(!s) break;
+			auto &which=s->GetDeviceInfo().IsOutput?out:in;
+			if(!which) which=s;
+		}
+		if(!in || !out || in->GetDevice()==failed) continue;
+		const Interface::Seen *seen=nullptr;
+		for(auto &s:Interface::seen) if(s.device==in->GetDevice()) seen=&s;
+		if(!seen) continue;
+		const auto rx=in->GetDeviceInfo(),tx=out->GetDeviceInfo();
+		Evo::Init(in);
+		silence->on=false;
+		audio.Drain();
+		audio.underruns=audio.dropped=audio.malformed=0;
+		Interface::Using(*seen,rx.NumChannels,tx.NumChannels,rx.BitResolution,tx.BitResolution);
+		monitor=new Monitor(d,rx.SubframeSize,tx.SubframeSize);
+		if(monitor->Start()) return;
+		log->Write(FromKernel,LogError,"%s did not start",seen->name);
+		delete monitor;monitor=nullptr;
+		silence->on=true;
+		Evo::dev=nullptr;
+		if(++tries>=3) failed=in->GetDevice();
+	}
+	Interface::NotPlaying();
+}
+static void Detach ()
+{
+	delete monitor;monitor=nullptr;
+	Evo::dev=nullptr;
+	silence->on=true;
+	Interface::NotPlaying();
+}
 static char statusJson[1024]="{}";
 static const char site[] =
 #include "dashboard.h"
@@ -314,6 +407,14 @@ public:
 				Status().control,unsigned(Remote::staged),unsigned(Remote::restart!=0));
 			content=reply;*type="application/json";
 		}
+		else if(!strcmp(path,"/audio.json")){
+			Interface::Json(reply);
+			content=reply;*type="application/json";
+		}
+		else if(!strcmp(path,"/usb")){
+			Interface::Describe(reply);
+			content=reply;*type="text/plain";
+		}
 		else if(!strcmp(path,"/status.json")) {content=statusJson;*type="application/json";}
 		else if(strcmp(path,"/") && strcmp(path,"/index.html")) return HTTPNotFound;
 		unsigned size=strlen(content);
@@ -336,9 +437,8 @@ TShutdownMode CKernel::Run ()
 	Remote::card=new CEMMCDevice(&m_Interrupt,&m_Timer,&m_ActLED);
 	Remote::trial=m_Options.GetAppOptionDecimal("rigtrial",0)==1;
 	Remote::Rotate();
-    Evo::Init(m_DeviceNameService);
-	auto keyboard=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
-	if(keyboard) keyboard->RegisterKeyStatusHandlerRaw(Keys);
+	Interface::Load();
+	CUSBKeyboardDevice *keyboard=nullptr;
 #ifdef RIG_NETTEST
 	static const u8 ip4[]={10,99,0,2},mask4[]={255,255,255,0},gate4[]={10,99,0,1};
 	new SerialNet;
@@ -373,14 +473,8 @@ TShutdownMode CKernel::Run ()
 	return SelfTest(&m_Logger,&m_Scheduler);
 #endif
 	if(Card::open) new Card::Task;
-	auto monitor=new Monitor;
-	if(m_Options.GetSoundOption()!=32 || monitor->GetHWRXChannels()!=4
-	   || monitor->GetHWTXChannels()!=4 || !monitor->Start())
-	{
-		m_Logger.Write(FromKernel,LogError,"Need EVO 4 with soundopt=32");
-		return ShutdownHalt;
-	}
-	CDevice *logTarget=m_Logger.GetTarget();
+	silence=new Silence;
+	Attach(&m_Logger);
 	m_Logger.SetNewTarget(nullptr);
 	m_Screen.Write("\033[H\033[J",6);
 #ifndef RIG_SELFTEST
@@ -388,14 +482,23 @@ TShutdownMode CKernel::Run ()
 #endif
 	unsigned prevTime=0,prevBlocks=0,ticks=0,mhz=0,celsius=0;
 	bool hot=false;
-	while(monitor->IsActive())
+	for(;;)
 	{
 		m_Scheduler.MsSleep(100);
+		if(!Remote::restart)
+		{
+			if(m_USBHCI.UpdatePlugAndPlay()) {failed=nullptr;tries=0;}
+			if(monitor && !monitor->IsActive()) Detach();
+			if(!monitor) Attach(&m_Logger);
+			auto k=static_cast<CUSBKeyboardDevice *>(m_DeviceNameService.GetDevice("ukbd1",FALSE));
+			if(k && k!=keyboard) k->RegisterKeyStatusHandlerRaw(Keys);
+			keyboard=k;
+		}
 		Net::Choose();
 		static unsigned held=0; // a save under way finishes first
 		if(Remote::restart==1 && Card::open && Card::busy && held++<100) continue;
 		if(Remote::restart && !--Remote::restart){
-			monitor->Cancel();
+			if(monitor) monitor->Cancel();
 			m_Scheduler.MsSleep(100);
 			return ShutdownReboot;
 		}
@@ -440,8 +543,13 @@ TShutdownMode CKernel::Run ()
 			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
+		CString io;
+		if(monitor) io.Format("%s, guitar in %u of %u, %u outputs, %u bit",Interface::name,Interface::input+1,Interface::ins,Interface::outs,Interface::inBits);
+		else if(Interface::name[0]) io.Format("%s can't play: %s",Interface::name,strcmp(Interface::state,"unsupported")?"switch it to class compliant mode":"not supported yet");
+		else io="none. Plug in a class compliant USB audio interface";
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v%s %s   EVO 4  48 kHz / 24 bit   DSP core 1\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v%s %s   48 kHz   DSP core 1\033[K\n"
+			"Interface: %s\033[K\n"
 			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
 			"1-4 presets   Left / right: previous / next   NAM size now: %s\033[K\n"
 			"%s\033[K\n%s\033[K\n"
@@ -455,7 +563,7 @@ TShutdownMode CKernel::Run ()
 			"Network: %s   WiFi: %s %s\033[K\n"
 			"Presets: %s\033[K\n"
 			"%s%s\033[K",
-			Version,Remote::trial?"TRIAL":"BASE",(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
+			Version,Remote::trial?"TRIAL":"BASE",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
@@ -466,7 +574,4 @@ TShutdownMode CKernel::Run ()
 			Remote::Code()[0]?"PAIRING CODE FOR THE APP: ":"",Remote::Code());
 		m_Screen.Write((const char*)page,page.GetLength());
 	}
-	m_Logger.SetNewTarget(logTarget);
-	m_Logger.Write(FromKernel,LogError,"USB stream stopped");
-	return ShutdownHalt;
 }

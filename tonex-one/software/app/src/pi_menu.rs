@@ -5,7 +5,7 @@ use crate::pi_window::{address, set_address, short};
 use eframe::egui::{self, RichText};
 use openrig_core::theme;
 use pod_midi::net::{discover, PI_PORT};
-use pod_midi::pi_admin::{self as admin, OwnerKey, PiStatus, Res};
+use pod_midi::pi_admin::{self as admin, OwnerKey, PiAudio, PiStatus, Res};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -34,6 +34,7 @@ pub fn button(ui: &mut egui::Ui) {
 
 enum Msg {
     Status(Res<PiStatus>),
+    Audio(Res<PiAudio>),
     Paired(Res<bool>),
     Step(String),
     Progress(f32),
@@ -70,7 +71,21 @@ pub struct PiMenu {
     show_password: bool,
     country: Option<String>,
     files: Option<Vec<(String, PathBuf)>>,
+    audio: Option<PiAudio>,
+    audio_error: Option<String>,
+    audio_asked: Option<Instant>,
+    audio_rx: Option<Receiver<Msg>>,
+    /// Input and outputs just chosen, until the Pi has them.
+    chosen: Option<(u32, u32)>,
+    sending: bool,
+    levels: Vec<f32>,
 }
+
+/// What the maker prints beside the jacks, where it helps: (USB id, about the inputs, about the outputs).
+const JACKS: &[(&str, &str, &str)] = &[
+    ("2a39:3fb0", "1 and 2 are the XLR mic inputs, 3 and 4 the instrument and line jacks, the rest optical.", "1/2 are the XLR outputs, 3/4 the headphones, the rest optical."),
+    ("2708:0006", "1 and 2 are the front inputs, 3 and 4 the EVO's loopback.", "1/2 are the outputs and headphones, 3/4 the EVO's loopback."),
+];
 
 /// This app's key, made the first time it is needed.
 fn owner_key() -> Res<OwnerKey> {
@@ -166,7 +181,7 @@ impl PiMenu {
     }
 
     fn take(&mut self) {
-        for rx in [&self.status_rx, &self.job_rx].into_iter().flatten().map(|r| r.try_iter().collect::<Vec<_>>()).collect::<Vec<_>>() {
+        for rx in [&self.status_rx, &self.job_rx, &self.audio_rx].into_iter().flatten().map(|r| r.try_iter().collect::<Vec<_>>()).collect::<Vec<_>>() {
             for m in rx {
                 match m {
                     Msg::Status(Ok(s)) => {
@@ -176,6 +191,25 @@ impl PiMenu {
                     Msg::Status(Err(e)) => {
                         self.status_error = Some(e);
                         self.status_rx = None;
+                    }
+                    Msg::Audio(a) => {
+                        self.audio_rx = None;
+                        if std::mem::take(&mut self.sending) {
+                            self.chosen = None;
+                        }
+                        match a {
+                            Ok(a) => {
+                                self.levels.resize(a.peaks.len(), 0.0);
+                                for (l, p) in self.levels.iter_mut().zip(&a.peaks) {
+                                    // -60 dB to full scale
+                                    let now = (20.0 * (*p as f32 / 8_388_607.0).max(1e-6).log10() / 60.0 + 1.0).clamp(0.0, 1.0);
+                                    *l = now.max(*l - 0.12);
+                                }
+                                self.audio = Some(a);
+                                self.audio_error = None;
+                            }
+                            Err(e) => self.audio_error = Some(e),
+                        }
                     }
                     Msg::Paired(p) => {
                         if let Ok(p) = p {
@@ -206,6 +240,7 @@ impl PiMenu {
         if host != self.host {
             self.host = host;
             self.status = None;
+            self.audio = None;
             self.paired = None;
             self.asked = None;
         }
@@ -231,6 +266,109 @@ impl PiMenu {
             }
             ctx.request_repaint();
         });
+    }
+
+    /// The interface's levels, a few times a second while the window is open; a new choice goes first.
+    fn ask_audio(&mut self, ctx: &egui::Context) {
+        let due = self.audio_asked.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) || self.chosen.is_some();
+        let knows = self.status.as_ref().is_some_and(|s| s.at_least((0, 10, 0)));
+        if !due || !knows || self.audio_rx.is_some() || self.busy() {
+            return;
+        }
+        self.audio_asked = Some(Instant::now());
+        let (tx, rx) = channel();
+        self.audio_rx = Some(rx);
+        let choice = self.chosen.zip(self.audio.as_ref().map(|a| a.id.clone()));
+        self.sending = choice.is_some();
+        let (host, ctx) = (self.host.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let set = match choice {
+                Some(((input, pairs), id)) => owner_key().and_then(|k| admin::set_audio(&host, &k, &id, input, pairs)),
+                None => Ok(()),
+            };
+            let _ = tx.send(Msg::Audio(set.and_then(|()| admin::audio(&host))));
+            ctx.request_repaint();
+        });
+    }
+
+    fn audio_section(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.label(RichText::new("Audio interface").strong());
+        if let Some(e) = &self.audio_error {
+            ui.label(RichText::new(e).color(theme::ERR));
+        }
+        let Some(a) = self.audio.clone() else {
+            ui.label(RichText::new("Asking the Pi...").color(theme::MUTED));
+            return;
+        };
+        match a.state.as_str() {
+            "playing" => {
+                ui.label(format!("{} · {} in, {} out, {} bit, 48 kHz", a.name, a.ins, a.outs, a.inbits));
+                let (mut input, mut pairs) = self.chosen.unwrap_or((a.input, a.pairs));
+                let before = (input, pairs);
+                let jacks = JACKS.iter().find(|j| j.0 == a.id);
+                ui.add_enabled_ui(self.paired == Some(true), |ui| {
+                    ui.label("Guitar input");
+                    ui.scope(|ui| {
+                        ui.spacing_mut().button_padding.x = 2.0;
+                        egui::Grid::new("pi_inputs").spacing([8.0, 4.0]).show(ui, |ui| {
+                            for n in 1..=a.ins {
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    if ui.add_sized([36.0, 20.0], egui::SelectableLabel::new(input == n, n.to_string())).clicked() {
+                                        input = n;
+                                    }
+                                    let (r, _) = ui.allocate_exact_size(egui::vec2(36.0, 5.0), egui::Sense::hover());
+                                    let l = self.levels.get(n as usize - 1).copied().unwrap_or(0.0);
+                                    ui.painter().rect_filled(r, 2.0, egui::Color32::from_gray(60));
+                                    let color = if l > 0.99 { theme::ERR } else { theme::OK };
+                                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width() * l, r.height())), 2.0, color);
+                                });
+                                if n % 8 == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                    });
+                    ui.label(RichText::new(format!("Play, and see which bar moves. {}", jacks.map_or("", |j| j.1))).size(11.0).color(theme::MUTED));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Play on outputs");
+                        for p in 0..(a.outs / 2).min(16) {
+                            let bit = 1u32 << p;
+                            if ui.selectable_label(pairs & bit != 0, format!("{}/{}", 2 * p + 1, 2 * p + 2)).clicked() && pairs ^ bit != 0 {
+                                pairs ^= bit;
+                            }
+                        }
+                    });
+                    if let Some(j) = jacks {
+                        ui.label(RichText::new(j.2).size(11.0).color(theme::MUTED));
+                    }
+                });
+                if (input, pairs) != before {
+                    self.chosen = Some((input, pairs));
+                }
+            }
+            "driver-mode" => {
+                ui.label(RichText::new(format!("{} is plugged in, but it isn't in class compliant mode.", a.name)).color(theme::WARN));
+                if a.id.starts_with("2a39:") {
+                    ui.label("Unplug it, hold SELECT and DIM, and plug it in again. Its meters show CC.");
+                } else {
+                    ui.label("If it has a class compliant (driverless, iPad) mode, switch that on and plug it in again.");
+                }
+            }
+            "unsupported" => {
+                ui.label(RichText::new(format!("{} is plugged in, but it can't play on the Pi yet.", a.name)).color(theme::WARN));
+                ui.label("It needs inputs and outputs at 48 kHz.");
+            }
+            _ => {
+                ui.label(RichText::new("No interface found. Plug a class compliant USB audio interface into the Pi.").color(theme::WARN));
+            }
+        }
+        if ui.small_button("Copy details").on_hover_text("What the interface says about itself, for a problem report").clicked() {
+            let host = self.host.clone();
+            let ctx = ctx.clone();
+            let head = format!("{:?}\n{:?}\n", self.status, a);
+            std::thread::spawn(move || ctx.copy_text(head + &admin::usb_details(&host).unwrap_or_else(|e| e)));
+        }
     }
 
     fn run(&mut self, ctx: &egui::Context, what: Risky) {
@@ -288,8 +426,9 @@ impl PiMenu {
             }
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(300));
-        egui::Window::new("Raspberry Pi").open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+        ctx.request_repaint_after(Duration::from_millis(100));
+        self.ask_audio(ctx);
+        egui::Window::new("Raspberry Pi").open(&mut open).collapsible(false).resizable(false).vscroll(true).default_width(440.0).default_height(700.0).show(ctx, |ui| {
             ui.set_max_width(440.0);
             self.status_section(ui);
             if self.busy() {
@@ -331,6 +470,10 @@ impl PiMenu {
                 ui.separator();
                 ui.label("WiFi, updates and restart from here need v0.9.0 or later on the Pi.");
                 return;
+            }
+            if status.at_least((0, 10, 0)) {
+                ui.separator();
+                self.audio_section(ctx, ui);
             }
             ui.separator();
             match self.paired {
@@ -388,7 +531,7 @@ impl PiMenu {
 
     fn pair_section(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         ui.label(RichText::new("Pair this computer").strong());
-        ui.label("WiFi, updates and restart need this once, so that nobody else on your network can change your Pi. The code shows on the Pi's own screen for two minutes.");
+        ui.label("The choice of inputs, WiFi, updates and restart need this once, so that nobody else on your network can change your Pi. The code shows on the Pi's own screen for two minutes.");
         if ui.button(if self.code_asked { "Show a new code" } else { "Show the code" }).clicked() {
             self.code_asked = true;
             self.code.clear();

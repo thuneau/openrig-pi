@@ -16,6 +16,8 @@ if [ ! -f "$work/circle/Rules.mk" ]; then
     # A disconnected multipart client must not leave a stale data pointer (same fix as Build.ps1).
     sed -i 's/^\([[:space:]]*\)m_bMultipartFormDataAvailable = FALSE;/&\n\1m_pMultipartPointer = 0; \/\/ rig reset/' "$work/circle/lib/net/httpdaemon.cpp"
     grep -q 'rig reset' "$work/circle/lib/net/httpdaemon.cpp"
+    # Any USB audio interface: its own sample format, 48 kHz ranges, bigger descriptors.
+    patch -s -p1 -d "$work/circle" < "$here/usb/circle.patch"
 fi
 # WiFi: Circle's driver, the WPA code it uses and the Pi 4's WiFi chip firmware, at fixed versions.
 hostap=966cab4a3bc958e7ff304a46d91a6172a1bfecaf

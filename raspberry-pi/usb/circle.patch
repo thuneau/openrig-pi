@@ -1,0 +1,594 @@
+diff --git a/include/circle/sound/usbsoundbasedevice.h b/include/circle/sound/usbsoundbasedevice.h
+index 6e07594c..f8b8186a 100644
+--- a/include/circle/sound/usbsoundbasedevice.h
++++ b/include/circle/sound/usbsoundbasedevice.h
+@@ -107,8 +107,8 @@ private:
+ 	};
+ 
+ private:
+-	unsigned m_nBitResolution;
+-	unsigned m_nSubframeSize;
++	unsigned m_nTXSubframeSize;
++	unsigned m_nRXSubframeSize;
+ 
+ 	unsigned m_nSampleRate;
+ 	TDeviceMode m_DeviceMode;
+diff --git a/include/circle/usb/usbaudioselect.h b/include/circle/usb/usbaudioselect.h
+new file mode 100644
+index 00000000..e9e13934
+--- /dev/null
++++ b/include/circle/usb/usbaudioselect.h
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#ifndef _circle_usb_usbaudioselect_h
++#define _circle_usb_usbaudioselect_h
++// Which alternate setting of an audio streaming interface to use at 48 kHz: 24 bit or more before
++// 16 bit, then the most channels. Reads the configuration descriptor only (no Circle types, tested
++// on the host).
++
++namespace USBAudioSelect
++{
++	struct TFormat
++	{
++		unsigned nAlternate;
++		bool     bInput;
++		unsigned nChannels;
++		unsigned nBytes;	// per sample on the wire: 2, 3 or 4, left justified
++		unsigned nBits;
++		unsigned nScore;	// 0: cannot be used
++	};
++
++	static const unsigned Rate = 48000;
++	static const unsigned MaxChannels = 32;
++
++	// p: interface descriptor, n: bytes from there to the end of the configuration
++	static inline TFormat Read (const unsigned char *p, unsigned n, bool bFullSpeed)
++	{
++		TFormat f = {p[3], false, 0, 0, 0, 0};
++		const bool bV2 = p[7] == 0x20;
++		if (p[5] != 1 || p[6] != 2 || p[4] == 0 || (p[7] != 0 && !bV2))
++		{
++			return f;
++		}
++
++		bool bPCM = false, bType = false, bRate = bV2;	// v2.00 has its rates in the clock source
++		for (unsigned i = p[0]; i + 2 <= n && p[i] >= 2 && i + p[i] <= n && p[i+1] != 4; i += p[i])
++		{
++			const unsigned char *d = p + i;
++			if (d[1] == 0x24 && d[2] == 1)			// AS_GENERAL
++			{
++				if (bV2 && d[0] >= 16)
++				{
++					bPCM = d[5] == 1 && (d[6] & 1);
++					f.nChannels = d[10];
++				}
++				else if (!bV2 && d[0] >= 7)
++				{
++					bPCM = d[5] == 1 && d[6] == 0;
++				}
++			}
++			else if (d[1] == 0x24 && d[2] == 2)		// FORMAT_TYPE
++			{
++				bType = d[0] >= (bV2 ? 6 : 8) && d[3] == 1;
++				if (!bType)
++				{
++					continue;
++				}
++				if (bV2)
++				{
++					f.nBytes = d[4];
++					f.nBits = d[5];
++				}
++				else
++				{
++					f.nChannels = d[4];
++					f.nBytes = d[5];
++					f.nBits = d[6];
++					#define RATE(k) (d[8+3*(k)] | d[9+3*(k)] << 8 | (unsigned) d[10+3*(k)] << 16)
++					if (d[7] == 0)
++					{
++						bRate = d[0] >= 14 && RATE (0) <= Rate && Rate <= RATE (1);
++					}
++					for (unsigned k = 0; k < d[7] && 11+3*k <= d[0]; k++)
++					{
++						if (RATE (k) == Rate) bRate = true;
++					}
++					#undef RATE
++				}
++			}
++			else if (d[1] == 5 && d[0] >= 7)		// first endpoint: data
++			{
++				f.bInput = (d[2] & 0x80) != 0;
++				const unsigned nInterval = d[6] ? d[6] : 1;
++				const unsigned nSize = (d[4] | d[5] << 8) & 0x7FF;
++				if (!bPCM || !bType || !bRate || (d[3] & 3) != 1 || nInterval > 4)
++				{
++					return f;
++				}
++				const unsigned nPackets = (bFullSpeed ? 1000 : 8000) >> (nInterval-1);
++				const unsigned nFrames = (Rate + nPackets-1) / nPackets;
++				const bool bKnown =    (f.nBytes == 2 && f.nBits == 16)
++						    || (f.nBytes == 3 && f.nBits == 24)
++						    || (f.nBytes == 4 && f.nBits >= 24 && f.nBits <= 32);
++				if (   !bKnown || f.nChannels < (f.bInput ? 1u : 2u) || f.nChannels > MaxChannels
++				    || nSize < nFrames * f.nChannels * f.nBytes)
++				{
++					return f;
++				}
++				f.nScore = (f.nBits >= 24 ? 1000 : 0) + f.nChannels * 4 + f.nBytes;
++				return f;
++			}
++		}
++		return f;
++	}
++
++	// The best setting of this interface; nScore 0 if there is none.
++	static inline TFormat Best (const unsigned char *pConfig, unsigned nLength, unsigned nInterface, bool bFullSpeed)
++	{
++		TFormat Result = {0, false, 0, 0, 0, 0};
++		for (unsigned i = 0; i + 2 <= nLength && pConfig[i] >= 2 && i + pConfig[i] <= nLength; i += pConfig[i])
++		{
++			if (pConfig[i+1] == 4 && pConfig[i] >= 9 && pConfig[i+2] == nInterface)
++			{
++				TFormat f = Read (pConfig + i, nLength - i, bFullSpeed);
++				if (f.nScore > Result.nScore)
++				{
++					Result = f;
++				}
++			}
++		}
++		return Result;
++	}
++}
++#endif
+diff --git a/include/circle/usb/usbaudiostreaming.h b/include/circle/usb/usbaudiostreaming.h
+index d4c71314..e6dfb029 100644
+--- a/include/circle/usb/usbaudiostreaming.h
++++ b/include/circle/usb/usbaudiostreaming.h
+@@ -43,6 +43,8 @@ public:
+ 	{
+ 		boolean IsOutput;		///< Direction output (or input)
+ 		unsigned NumChannels;		///< Number of audio channels
++		unsigned SubframeSize;		///< Bytes per sample on the wire (2, 3 or 4)
++		unsigned BitResolution;		///< Valid bits per sample, left justified
+ 
+ 		unsigned SampleRateRanges;	///< Number of valid entries in SampleRateRange[]
+ 		struct
+@@ -108,6 +110,10 @@ public:
+ 	boolean ReceiveChunk (void *pBuffer, unsigned nChunkSizeBytes,
+ 			      TCompletionRoutine *pCompletionRoutine = 0, void *pParam = 0);
+ 
++	/// \brief Tell the output, how many frames the input of the same device received
++	/// \note Does nothing, if the output has a feedback endpoint
++	void FramesReceived (unsigned nFrames);
++
+ 	/// \brief Select Input Terminal to be used for input
+ 	/// \param nIndex Index of the Input Terminal (0 .. NumTerminals-1)
+ 	/// \return Operation successful?
+@@ -159,6 +165,9 @@ private:
+ 	u16 m_usPacketSizeBytes[CUSBRequest::MaxIsoPackets];
+ 
+ 	volatile boolean m_bSyncEPActive;
++	boolean m_bImplicitFeedback;
++	int m_nImplicitLevel;			// frames received - frames sent
++	unsigned m_nNominalFrames;
+ 	DMA_BUFFER (u32, m_SyncEPBuffer, 1);
+ 	unsigned m_nSyncAccu;
+ 
+diff --git a/lib/sound/usbsoundbasedevice.cpp b/lib/sound/usbsoundbasedevice.cpp
+index 48184c66..bd4f744a 100644
+--- a/lib/sound/usbsoundbasedevice.cpp
++++ b/lib/sound/usbsoundbasedevice.cpp
+@@ -22,7 +22,6 @@
+ #include <circle/sched/scheduler.h>
+ #include <circle/sysconfig.h>
+ #include <circle/string.h>
+-#include <circle/koptions.h>
+ #include <circle/usb/usbaudiopcm.h>
+ #include <circle/logger.h>
+ #include <circle/atomic.h>
+@@ -34,8 +33,8 @@ static const char DeviceName[] = "sndusb";
+ 
+ CUSBSoundBaseDevice::CUSBSoundBaseDevice (unsigned nSampleRate, TDeviceMode DeviceMode,
+ 					  unsigned nDevice)
+-:	m_nBitResolution (USBPCM::Bits (CKernelOptions::Get ()->GetSoundOption ())),
+-	m_nSubframeSize (USBPCM::Bytes (CKernelOptions::Get ()->GetSoundOption ())),
++:	m_nTXSubframeSize (2),
++	m_nRXSubframeSize (2),
+ 	m_nSampleRate (nSampleRate),
+ 	m_DeviceMode (DeviceMode),
+ 	m_nDevice (nDevice),
+@@ -58,6 +57,7 @@ CUSBSoundBaseDevice::CUSBSoundBaseDevice (unsigned nSampleRate, TDeviceMode Devi
+ 		{
+ 			CUSBAudioStreamingDevice::TDeviceInfo Info = m_pTXUSBDevice->GetDeviceInfo ();
+ 			nHWTXChannels = Info.NumChannels;
++			m_nTXSubframeSize = Info.SubframeSize;
+ 		}
+ 	}
+ 
+@@ -68,11 +68,13 @@ CUSBSoundBaseDevice::CUSBSoundBaseDevice (unsigned nSampleRate, TDeviceMode Devi
+ 		{
+ 			CUSBAudioStreamingDevice::TDeviceInfo Info = m_pRXUSBDevice->GetDeviceInfo ();
+ 			nHWRXChannels = Info.NumChannels;
++			m_nRXSubframeSize = Info.SubframeSize;
+ 		}
+ 	}
+ 
+-	Setup (m_nSubframeSize == 4 ? SoundFormatSigned24_32 :
+-	       m_nBitResolution == 24 ? SoundFormatSigned24 : SoundFormatSigned16, 0,
++	// The queue is used only, if GetChunk() and PutChunk() are not overridden.
++	Setup (m_nTXSubframeSize == 4 ? SoundFormatSigned24_32 :
++	       m_nTXSubframeSize == 3 ? SoundFormatSigned24 : SoundFormatSigned16, 0,
+ 		m_nSampleRate, nHWTXChannels, nHWRXChannels, FALSE);
+ 
+ 	if (!m_nDevice)
+@@ -334,25 +336,25 @@ boolean CUSBSoundBaseDevice::SendChunk (void)
+ 	assert (m_pTXUSBDevice);
+ 	unsigned nChunkSizeBytes = m_pTXUSBDevice->GetChunkSizeBytes ();
+ 	assert (nChunkSizeBytes);
+-	assert (nChunkSizeBytes % m_nSubframeSize == 0);
++	assert (nChunkSizeBytes % m_nTXSubframeSize == 0);
+ 	assert (nChunkSizeBytes <= m_nTXChunkSizeBytes * 2);
+ 
+ 	assert (m_nTXCurrentBuffer < 2);
+ 	assert (m_pTXBuffer[m_nTXCurrentBuffer]);
+ 	unsigned nChunkSize;
+-	if (m_nSubframeSize == 2)
++	if (m_nTXSubframeSize == 2)
+ 	{
+ 		nChunkSize = GetChunk (reinterpret_cast<s16 *> (m_pTXBuffer[m_nTXCurrentBuffer]),
+-				       nChunkSizeBytes / m_nSubframeSize);
++				       nChunkSizeBytes / m_nTXSubframeSize);
+ 	}
+ 	else
+ 	{
+-		assert (m_nSubframeSize == 3 || m_nSubframeSize == 4);
++		assert (m_nTXSubframeSize == 3 || m_nTXSubframeSize == 4);
+ 		nChunkSize = GetChunk (reinterpret_cast<u32 *> (m_pTXBuffer[m_nTXCurrentBuffer]),
+-				       nChunkSizeBytes / m_nSubframeSize);
++				       nChunkSizeBytes / m_nTXSubframeSize);
+ 	}
+ 
+-	if (m_nSubframeSize == 4)
++	if (m_nTXSubframeSize == 4)
+ 	{
+ 		u32 *p = reinterpret_cast<u32 *> (m_pTXBuffer[m_nTXCurrentBuffer]);
+ 		for (unsigned i = 0; i < nChunkSize; ++i)
+@@ -368,7 +370,7 @@ boolean CUSBSoundBaseDevice::SendChunk (void)
+ 
+ 	AtomicIncrement (&m_nOutstanding);
+ 
+-	if (!m_pTXUSBDevice->SendChunk (m_pTXBuffer[m_nTXCurrentBuffer], nChunkSize * m_nSubframeSize,
++	if (!m_pTXUSBDevice->SendChunk (m_pTXBuffer[m_nTXCurrentBuffer], nChunkSize * m_nTXSubframeSize,
+ 				        TXCompletionStub, this))
+ 	{
+ 		AtomicDecrement (&m_nOutstanding);
+@@ -386,7 +388,7 @@ boolean CUSBSoundBaseDevice::ReceiveChunk (void)
+ 	assert (m_pRXUSBDevice);
+ 	unsigned nChunkSizeBytes = m_pRXUSBDevice->GetChunkSizeBytes ();
+ 	assert (nChunkSizeBytes);
+-	assert (nChunkSizeBytes % m_nSubframeSize == 0);
++	assert (nChunkSizeBytes % m_nRXSubframeSize == 0);
+ 	assert (nChunkSizeBytes <= m_nRXChunkSizeBytes * 2);
+ 
+ 	AtomicIncrement (&m_nOutstanding);
+@@ -498,7 +500,13 @@ void CUSBSoundBaseDevice::RXCompletionRoutine (unsigned nBytesTransferred)
+ 
+ 	if (nBytesTransferred)
+ 	{
+-		assert (nBytesTransferred % m_nSubframeSize == 0);
++		if (m_pTXUSBDevice)
++		{
++			m_pTXUSBDevice->FramesReceived (  nBytesTransferred / m_nRXSubframeSize
++							/ GetHWRXChannels ());
++		}
++
++		assert (nBytesTransferred % m_nRXSubframeSize == 0);
+ 		assert (nBytesTransferred <= m_nRXChunkSizeBytes * 2);
+ 
+ #if RASPPI >= 4
+@@ -513,23 +521,23 @@ void CUSBSoundBaseDevice::RXCompletionRoutine (unsigned nBytesTransferred)
+ 		assert (nRXCurrentBuffer < 2);
+ 		assert (m_pRXBuffer[nRXCurrentBuffer]);
+ 
+-		if (m_nSubframeSize == 2)
++		if (m_nRXSubframeSize == 2)
+ 		{
+ 			PutChunk (reinterpret_cast<s16 *> (m_pRXBuffer[nRXCurrentBuffer]),
+-							   nBytesTransferred / m_nSubframeSize);
++							   nBytesTransferred / m_nRXSubframeSize);
+ 		}
+ 		else
+ 		{
+-			assert (m_nSubframeSize == 3 || m_nSubframeSize == 4);
++			assert (m_nRXSubframeSize == 3 || m_nRXSubframeSize == 4);
+ 			u32 *p = reinterpret_cast<u32 *> (m_pRXBuffer[nRXCurrentBuffer]);
+-			if (m_nSubframeSize == 4)
++			if (m_nRXSubframeSize == 4)
+ 			{
+ 				for (unsigned i = 0; i < nBytesTransferred / 4; ++i)
+ 				{
+ 					p[i] = USBPCM::Unpack (p[i]);
+ 				}
+ 			}
+-			PutChunk (p, nBytesTransferred / m_nSubframeSize);
++			PutChunk (p, nBytesTransferred / m_nRXSubframeSize);
+ 		}
+ 	}
+ 
+diff --git a/lib/usb/usbaudiostreaming.cpp b/lib/usb/usbaudiostreaming.cpp
+index 15276707..b7025802 100644
+--- a/lib/usb/usbaudiostreaming.cpp
++++ b/lib/usb/usbaudiostreaming.cpp
+@@ -103,6 +103,7 @@ Release 1.0 and 2.0, https://usb.org/documents
+ #include <circle/devicenameservice.h>
+ #include <circle/koptions.h>
+ #include <circle/usb/usbaudiopcm.h>
++#include <circle/usb/usbaudioselect.h>
+ #include <circle/debug.h>
+ #include <circle/util.h>
+ #include <assert.h>
+@@ -127,6 +128,8 @@ CUSBAudioStreamingDevice::CUSBAudioStreamingDevice (CUSBFunction *pFunction)
+ 	m_nChunkSizeBytes (0),
+ 	m_nPacketsPerChunk (0),
+ 	m_bSyncEPActive (FALSE),
++	m_bImplicitFeedback (FALSE),
++	m_nImplicitLevel (0),
+ 	m_nSyncAccu (0),
+ 	m_uchClockSourceID (USB_AUDIO_UNDEFINED_UNIT_ID),
+ 	m_uchSelectorUnitID (USB_AUDIO_UNDEFINED_UNIT_ID),
+@@ -204,42 +207,20 @@ boolean CUSBAudioStreamingDevice::Initialize (void)
+ 		return FALSE;
+ 	}
+ 
+-	// If this endpoint is an output EP, we check the first "usbsoundchannels="
+-	// parameter from cmdline.txt, otherwise the second one (if the parameter is not 0).
+-	const unsigned *pChannels = CKernelOptions::Get ()->GetUSBSoundChannels ();
+-	assert (pChannels);
+-	unsigned nChannels = pEndpointDesc->bEndpointAddress & 0x80 ? pChannels[1] : pChannels[0];
+-
+-	// We take the first alternate interface, which meets our expected parameters.
+-
+-	if (GetInterfaceProtocol () != USB_PROTO_AUDIO_VER_200)
++	// Of the alternate settings, use the one which suits best, whatever its sample format is.
++	// The option "usbsoundchannels=" is not used: it would shut out every other interface.
++	const TUSBConfigurationDescriptor *pConfigDesc = GetDevice ()->GetConfigurationDescriptor ();
++	const USBAudioSelect::TFormat Format = USBAudioSelect::Best (
++			reinterpret_cast<const unsigned char *> (pConfigDesc), pConfigDesc->wTotalLength,
++			GetInterfaceNumber (), GetDevice ()->GetSpeed () == USBSpeedFull);
++	if (   !Format.nScore
++	    || Format.nAlternate != pUSBInterfaceDesc->bAlternateSetting)
+ 	{
+-		if (   (nChannels && pFormatTypeDesc->Ver100.bNrChannels != nChannels)
+-		    || pFormatTypeDesc->Ver100.bSubframeSize != m_nSubframeSize
+-		    || pFormatTypeDesc->Ver100.bBitResolution != m_nBitResolution)
+-		{
+-			LOGDBG ("Ignore interface (%u chans, %u bits, %u bytes)",
+-				pFormatTypeDesc->Ver100.bNrChannels,
+-				pFormatTypeDesc->Ver100.bBitResolution,
+-				pFormatTypeDesc->Ver100.bSubframeSize);
+-
+-			return FALSE;
+-		}
++		return FALSE;
+ 	}
+-	else
+-	{
+-		if (   (nChannels && pAudioInterfaceDesc->Ver200.bNrChannels != nChannels)
+-		    || pFormatTypeDesc->Ver200.bSubslotSize != m_nSubframeSize
+-		    || pFormatTypeDesc->Ver200.bBitResolution != m_nBitResolution)
+-		{
+-			LOGDBG ("Ignore interface (%u chans, %u bits, %u bytes)",
+-				pAudioInterfaceDesc->Ver200.bNrChannels,
+-				pFormatTypeDesc->Ver200.bBitResolution,
+-				pFormatTypeDesc->Ver200.bSubslotSize);
+ 
+-			return FALSE;
+-		}
+-	}
++	m_nSubframeSize = Format.nBytes;
++	m_nBitResolution = Format.nBits;
+ 
+ 	return TRUE;
+ }
+@@ -280,7 +261,8 @@ boolean CUSBAudioStreamingDevice::Configure (void)
+ 	TUSBAudioEndpointDescriptor *pEndpointDesc;
+ 	pEndpointDesc = (TUSBAudioEndpointDescriptor *) GetDescriptor (DESCRIPTOR_ENDPOINT);
+ 	if (   !pEndpointDesc
+-	    || (pEndpointDesc->bmAttributes & 0x33) != 0x01) // Isochronous, Data
++	    || (pEndpointDesc->bmAttributes & 0x03) != 0x01	// Isochronous
++	    || (pEndpointDesc->bmAttributes & 0x30) == 0x10)	// Data, maybe with implicit feedback
+ 	{
+ 		LOGDBG ("Isochronous data EP expected");
+ 
+@@ -347,17 +329,25 @@ boolean CUSBAudioStreamingDevice::Configure (void)
+ 	{
+ 		TUSBAudioEndpointDescriptor *pEndpointInDesc;
+ 		pEndpointInDesc = (TUSBAudioEndpointDescriptor *) GetDescriptor (DESCRIPTOR_ENDPOINT);
+-		if (   !pEndpointInDesc
+-		    || (pEndpointInDesc->bmAttributes     & 0x3F) != 0x11  // Isochronous, Feedback
+-		    || (pEndpointInDesc->bEndpointAddress & 0x80) != 0x80) // Input EP
++		if (!pEndpointInDesc)
++		{
++			// no feedback EP: the device wants as many frames as it sends
++			m_bImplicitFeedback = TRUE;
++		}
++		else if (   (pEndpointInDesc->bmAttributes     & 0x03) != 0x01  // Isochronous, Feedback
++			 || (pEndpointInDesc->bmAttributes     & 0x20) != 0
++			 || (pEndpointInDesc->bEndpointAddress & 0x80) != 0x80) // Input EP
+ 		{
+ 			LOGWARN ("Isochronous feedback input EP expected");
+ 
+ 			return FALSE;
+ 		}
+-
+-		m_pEndpointSync = new CUSBEndpoint (GetDevice (), (TUSBEndpointDescriptor *) pEndpointInDesc);
+-		assert (m_pEndpointSync != 0);
++		else
++		{
++			m_pEndpointSync = new CUSBEndpoint (GetDevice (),
++							    (TUSBEndpointDescriptor *) pEndpointInDesc);
++			assert (m_pEndpointSync != 0);
++		}
+ 	}
+ 
+ 	m_bSynchronousSync = (pEndpointDesc->bmAttributes & 0x0C) == 0x0C;
+@@ -397,6 +387,8 @@ boolean CUSBAudioStreamingDevice::Configure (void)
+ 
+ 	m_DeviceInfo.IsOutput = m_bIsOutput;
+ 	m_DeviceInfo.NumChannels = m_nChannels;
++	m_DeviceInfo.SubframeSize = m_nSubframeSize;
++	m_DeviceInfo.BitResolution = m_nBitResolution;
+ 
+ 	u8 uchTerminalLink = USB_AUDIO_UNDEFINED_UNIT_ID;
+ 
+@@ -447,9 +439,7 @@ boolean CUSBAudioStreamingDevice::Configure (void)
+ 							uchClockSelectorID << 8,
+ 							ClockSource, 1) < 0)
+ 			{
+-				LOGDBG ("Cannot select clock source");
+-
+-				return FALSE;
++				LOGWARN ("Cannot select clock source");	// may be fixed
+ 			}
+ 		}
+ 
+@@ -653,8 +643,8 @@ boolean CUSBAudioStreamingDevice::Setup (unsigned nSampleRate)
+ 	unsigned i;
+ 	for (i = 0; i < m_DeviceInfo.SampleRateRanges; i++)
+ 	{
+-		if (   m_DeviceInfo.SampleRateRange[i].Min >= nSampleRate
+-		    && m_DeviceInfo.SampleRateRange[i].Max <= nSampleRate)
++		if (   m_DeviceInfo.SampleRateRange[i].Min <= nSampleRate
++		    && m_DeviceInfo.SampleRateRange[i].Max >= nSampleRate)
+ 		{
+ 			break;
+ 		}
+@@ -725,6 +715,9 @@ boolean CUSBAudioStreamingDevice::Setup (unsigned nSampleRate)
+ 			m_nChunkSizeBytes += nFrameSize-1;
+ 			m_nChunkSizeBytes /= nFrameSize;
+ 			m_nChunkSizeBytes *= nFrameSize;
++
++			m_nNominalFrames = m_nChunkSizeBytes / nFrameSize;
++			m_nImplicitLevel = 0;
+ 		}
+ 		else
+ 		{
+@@ -792,10 +785,33 @@ boolean CUSBAudioStreamingDevice::SendChunk (const void *pBuffer, unsigned nChun
+ 	{
+ 		UpdateChunkSize ();
+ 	}
++	else if (   bOK
++		 && m_bImplicitFeedback)
++	{
++		// follow the device's clock: one frame more or less, when it is ahead or behind
++		int nFrames = nChunkSizeBytes / (m_nChannels * m_nSubframeSize);
++		int nNominal = m_nNominalFrames;
++		m_SpinLock.Acquire ();
++		m_nImplicitLevel -= nFrames;
++		int nLevel = m_nImplicitLevel;
++		m_SpinLock.Release ();
++		nFrames = nLevel > nNominal * 2 ? nNominal+1 : nLevel < -nNominal * 2 ? nNominal-1 : nNominal;
++		m_nChunkSizeBytes = nFrames * m_nChannels * m_nSubframeSize;
++	}
+ 
+ 	return bOK;
+ }
+ 
++void CUSBAudioStreamingDevice::FramesReceived (unsigned nFrames)
++{
++	if (m_bImplicitFeedback)
++	{
++		m_SpinLock.Acquire ();
++		m_nImplicitLevel += nFrames;
++		m_SpinLock.Release ();
++	}
++}
++
+ boolean CUSBAudioStreamingDevice::ReceiveChunk (void *pBuffer, unsigned nChunkSizeBytes,
+ 					        TCompletionRoutine *pCompletionRoutine, void *pParam)
+ {
+@@ -986,7 +1002,7 @@ boolean CUSBAudioStreamingDevice::InitTerminalControlInfo (CUSBAudioControlDevic
+ 			{
+ 				LOGWARN ("Cannot get volume minimum");
+ 
+-				return FALSE;
++				continue;
+ 			}
+ 
+ 			pInfo->MinVolume = VolumeBuffer[0] >> 8;
+@@ -1000,7 +1016,7 @@ boolean CUSBAudioStreamingDevice::InitTerminalControlInfo (CUSBAudioControlDevic
+ 			{
+ 				LOGWARN ("Cannot get volume maximum");
+ 
+-				return FALSE;
++				continue;
+ 			}
+ 
+ 			pInfo->MaxVolume = VolumeBuffer[0] >> 8;
+@@ -1017,7 +1033,7 @@ boolean CUSBAudioStreamingDevice::InitTerminalControlInfo (CUSBAudioControlDevic
+ 			{
+ 				LOGWARN ("Cannot get volume range");
+ 
+-				return FALSE;
++				continue;
+ 			}
+ 
+ 			if (VolumeBuffer[0] == 1)
+diff --git a/lib/usb/usbconfigparser.cpp b/lib/usb/usbconfigparser.cpp
+index 9a8b5a84..7563010e 100644
+--- a/lib/usb/usbconfigparser.cpp
++++ b/lib/usb/usbconfigparser.cpp
+@@ -36,7 +36,7 @@ CUSBConfigurationParser::CUSBConfigurationParser (const void *pBuffer, unsigned
+ 	assert (m_pBuffer != 0);
+ 	
+ 	if (   m_nBufLen < 4		// wTotalLength must exist
+-	    || m_nBufLen > 1024)	// best guess
++	    || m_nBufLen > 4096)	// best guess
+ 	{
+ 		return;
+ 	}
+diff --git a/lib/usb/usbdevice.cpp b/lib/usb/usbdevice.cpp
+index dbc710c3..9931a172 100644
+--- a/lib/usb/usbdevice.cpp
++++ b/lib/usb/usbdevice.cpp
+@@ -30,7 +30,12 @@
+ #include <circle/debug.h>
+ #include <assert.h>
+ 
+-#define MAX_CONFIG_DESC_SIZE		1024		// best guess
++#define MAX_CONFIG_DESC_SIZE		4096		// best guess
++
++// An application may define these to know what is plugged in, also if there is no driver for it.
++extern "C" void usb_device_found (const void *pDevice, unsigned nVendor, unsigned nProduct, const char *pVendor,
++				  const char *pProduct, const void *pConfig, unsigned nLength, int bFullSpeed) __attribute__ ((weak));
++extern "C" void usb_device_gone (const void *pDevice) __attribute__ ((weak));
+ 
+ static const char FromDevice[] = "usbdev";
+ 
+@@ -124,6 +129,11 @@ CUSBDevice::CUSBDevice (CUSBHostController *pHost, TUSBSpeed Speed,
+ 
+ CUSBDevice::~CUSBDevice (void)
+ {
++	if (usb_device_gone)
++	{
++		usb_device_gone (this);
++	}
++
+ 	assert (m_pHost != 0);
+ 	m_pHost->CancelDeviceTransactions (this);
+ 
+@@ -378,6 +388,13 @@ boolean CUSBDevice::Initialize (void)
+ 			  Vendor.c_str (), Vendor.GetLength () > 0 ? " " : "", Product.c_str ());
+ 	}
+ 
++	if (usb_device_found)
++	{
++		usb_device_found (this, m_pDeviceDesc->idVendor, m_pDeviceDesc->idProduct,
++				  Vendor.c_str (), Product.c_str (), m_pConfigDesc, nTotalLength,
++				  m_Speed == USBSpeedFull);
++	}
++
+ 	if (!m_pHost->SetConfiguration (m_pEndpoint0, m_pConfigDesc->bConfigurationValue))
+ 	{
+ 		LogWrite (LogError, "Cannot set configuration (%u)",

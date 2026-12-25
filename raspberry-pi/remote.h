@@ -122,6 +122,7 @@ static bool Keep()
 
 }
 #include "evo.h"
+namespace Interface {static bool Command(const u8 *data,unsigned size);}
 namespace Remote {
 // Who may command this Pi: the key it was built with, if any, and up to four paired apps, whose
 // public keys are in owners.key on the card. An app pairs by naming the code on the Pi's screen.
@@ -214,6 +215,12 @@ static bool Apply(const u8 *packet,unsigned size,CString &reply)
 	if(op==17){
 		busy=true;
 		bool ok=SaveWiFi(packet+97,size-97);
+		busy=false;
+		return ok;
+	}
+	if(op==22){ // guitar input and outputs of the USB interface
+		busy=true;
+		bool ok=Interface::Command(packet+97,size-97);
 		busy=false;
 		return ok;
 	}

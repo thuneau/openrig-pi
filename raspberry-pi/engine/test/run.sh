@@ -13,4 +13,6 @@ ref=$eng/deps/tone3000-embedded/reference
 "${p}gcc" -O2 -static -no-pie $inc "-DA2_REF=\"$ref/a2_reference.h\"" -o "$out/nam_test" "$dir/nam_test.c" "$ref/a2_reference.c" "$out/o/librigengine.a" -lm
 qemu-aarch64 -cpu cortex-a72 "$out/nam_test"
 ${HOSTCC:-gcc} -O2 -I"$eng" -I"$eng/../../tonex-one/nam-a2/fw" -o "$out/store_test" "$dir/store_test.c" "$eng/pi_store.c" && "$out/store_test"
+sed -n '/^+++ b\/include\/circle\/usb\/usbaudioselect.h/,/^diff/p' "$eng/../usb/circle.patch" | sed -n 's/^+\([^+]\|$\)/\1/p' > "$out/usbaudioselect.h"
+${HOSTCXX:-g++} -O1 -g -fsanitize=address,undefined -I"$out" -o "$out/usb_test" "$dir/usb_test.cpp" && "$out/usb_test"
 exec qemu-aarch64 -cpu cortex-a72 "$out/engine_test"

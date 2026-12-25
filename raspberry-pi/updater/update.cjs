@@ -144,7 +144,13 @@ async function main() {
   const [address, before] = await find()
   console.log(`Pi at ${address}: ${say(before)}`)
   const what = process.argv[2] ?? 'update'
-  if (what === 'report') { save('after playing', before); console.log('\nSaved. Tell Claude the numbers are there.') }
+  if (what === 'report') {
+    save('after playing', before)
+    // v0.10.0: the USB interface, as the Pi sees it
+    if (newer(before, '0.10.0')) for (const page of ['audio.json', 'usb'])
+      log(await fetch(`http://${address}/${page}`, {signal: AbortSignal.timeout(5000)}).then(r => r.text()).catch(e => `${page}: ${e.message}`))
+    console.log('\nSaved. Tell Claude the numbers are there.')
+  }
   else await {update, wifi, keep}[what](address, before)
 }
 if (require.main === module) main().catch(e => { console.error('\n' + e.message); process.exitCode = 1 }).finally(() => rl.close())
