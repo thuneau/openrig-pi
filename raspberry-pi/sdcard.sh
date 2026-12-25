@@ -11,5 +11,5 @@ done
 p=${PREFIX64:-aarch64-linux-gnu-}; t=$(mktemp -d)
 "${p}gcc" -DGIC=1 -c "$circle/boot/armstub/armstub8.S" -o "$t/a.o"
 "${p}ld" --section-start=.text=0 "$t/a.o" -o "$t/a.elf"; "${p}objcopy" "$t/a.elf" -O binary "$to/armstub8-rpi4.bin"; rm -r "$t"
-cp "$here"/sd/*.txt "$to/"
+cp "$here"/sd/*.txt "$here/LICENSE-GPL-3.0.txt" "$here/wifi/LICENSE-wifi-firmware.txt" "$to/"
 cp "$kernel" "$to/kernel8-rpi4.img"
