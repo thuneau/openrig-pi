@@ -1029,7 +1029,7 @@ mod tests {
         unsaved_type_edits(&mut t);
         let c = t.unsaved_changes().expect("the edits are unsaved");
         let key = |sub| (FX_REVERB as u8, type_key(FX_REVERB, fx_encode_model(FX_REVERB, FX_REVERB, sub)));
-        assert!(c.types.contains(&key(0)) && c.types.contains(&key(1)), "{:?}", c.types);
+        assert!(c.types.contains(&key(0)) && c.types.contains(&key(5)), "{:?}", c.types);
         assert_eq!(c.fx_tone.map(|t| t.rev_lo_cc), Some(0), "the saved Low Cut, for its mark");
     }
 
