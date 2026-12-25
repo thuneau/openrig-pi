@@ -17,7 +17,8 @@
 #define RING  8192u
 #define PRE   131072u /* 2.7 s: the pre-delay and Bloom's swell */
 #define TAPS  28u
-#define SHIFTER 8192u
+#define SHIFTER 16384u
+#define SMEAR 4096u
 #define DIFF  1024u
 #define N     RIG_FX_BLOCK
 #define SHIFT 528u /* the lines write at different places, or they would push each other out of the cache */
@@ -33,20 +34,21 @@ typedef struct {
     float dry_in;               /* 0: Bloom, whose guitar comes in through the swell only */
     float swing;                /* samples the lines drift at Modulation 100 % */
     float level;
+    float damp;                 /* what Damping 100 % is, of the most the filters can do */
 } shape_t;
 static const shape_t SHAPE[LUSH_TYPES] = {
     { { 1777, 1949, 2113, 2281, 2437, 2609, 2767, 2953, 3121, 3307, 3461, 3631, 3803, 3967, 4153, 4337 },
-      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.62f, 0.07f, 0.00f, 1.0f, 26.0f, 10.5f },
+      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.62f, 0.07f, 0.00f, 1.0f, 26.0f, 10.5f, 0.50f },
     { { 631, 743, 839, 947, 1051, 1153, 1259, 1361, 1459, 1567, 1669, 1777, 1873, 1979, 2081, 2203 },
-      { { 113, 181, 293, 431 }, { 127, 173, 307, 419 } }, 0.70f, 0.20f, 0.00f, 1.0f, 14.0f, 10.5f },
+      { { 113, 181, 293, 431 }, { 127, 173, 307, 419 } }, 0.70f, 0.20f, 0.00f, 1.0f, 14.0f, 10.5f, 0.60f },
     { { 337, 389, 443, 499, 557, 607, 661, 719, 773, 829, 883, 941, 997, 1051, 1109, 1163 },
-      { { 89, 149, 241, 367 }, { 97, 139, 251, 359 } }, 0.60f, 0.00f, 1.10f, 1.0f, 8.0f, 7.0f },
+      { { 89, 149, 241, 367 }, { 97, 139, 251, 359 } }, 0.60f, 0.00f, 1.10f, 1.0f, 8.0f, 7.0f, 0.55f },
     { { 1777, 1949, 2113, 2281, 2437, 2609, 2767, 2953, 3121, 3307, 3461, 3631, 3803, 3967, 4153, 4337 },
-      { { 311, 467, 701, 1009 }, { 337, 443, 733, 983 } }, 0.68f, 0.00f, 0.00f, 0.0f, 28.0f, 10.5f },
+      { { 311, 467, 701, 1009 }, { 337, 443, 733, 983 } }, 0.68f, 0.00f, 0.00f, 0.0f, 28.0f, 10.5f, 0.75f },
     { { 1777, 1949, 2113, 2281, 2437, 2609, 2767, 2953, 3121, 3307, 3461, 3631, 3803, 3967, 4153, 4337 },
-      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.66f, 0.05f, 0.00f, 1.0f, 30.0f, 10.5f },
+      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.66f, 0.05f, 0.00f, 1.0f, 30.0f, 10.5f, 0.65f },
     { { 1777, 1949, 2113, 2281, 2437, 2609, 2767, 2953, 3121, 3307, 3461, 3631, 3803, 3967, 4153, 4337 },
-      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.68f, 0.05f, 0.00f, 1.0f, 26.0f, 10.5f },
+      { { 211, 367, 571, 857 }, { 223, 353, 587, 829 } }, 0.68f, 0.05f, 0.00f, 1.0f, 26.0f, 10.5f, 0.70f },
 };
 /* First reflections of a room of some 6 x 5 x 3 m, in samples, left and right, and how loud. */
 static const uint16_t WALL[2][6] = { { 197, 341, 463, 701, 907, 1193 }, { 233, 311, 521, 643, 977, 1129 } };
@@ -76,8 +78,9 @@ typedef struct {
     /* Choir: four resonances in a register, a register a side */
     v4 z1[2], z2[2], f, amp;
     /* Sky */
-    float shift[2][SHIFTER], sh_lp[2][2], sh_hp[2][2], sh_out[2][N], amount;
+    float shift[2][SHIFTER], smear[2][2][SMEAR], sh_lp[2][2], sh_hp[2][2], sh_out[2][N], amount;
     uint32_t grain[2];
+    float place[2][2], alike[2]; /* where each reader was set down, and how well the two agree (-1..1) */
 } lush_t;
 typedef char lush_fits[sizeof(lush_t) <= LUSH_BYTES ? 1 : -1];
 
@@ -132,7 +135,7 @@ static void start(void *memory) {
 /* Decay in seconds, damping 0..1 and bass times the decay, as each line's loss per trip. */
 static void set(lush_t *s, const shape_t *k, const float *knob) {
     const float t = clip(knob[LUSH_DECAY], 0.1f, 30.0f);
-    const float damp = clip(knob[LUSH_DAMP], 0.0f, 1.0f);
+    const float damp = k->damp * clip(knob[LUSH_DAMP], 0.0f, 1.0f);
     const float bass = k->dry_in > 0.0f && k != &SHAPE[LUSH_CHOIR - 1] ? clip(knob[LUSH_OWN], 0.25f, 4.0f) : 1.0f;
     const float tb = clip(t * bass, 0.05f, 40.0f);
     /* the treble's decay as a part of the middle's: 0.8 down to 0.05 */
@@ -194,30 +197,64 @@ static void sing(lush_t *s, float *l, float *r, unsigned n, float vowel, float m
     float *out[2] = { l, r };
     for (int c = 0; c < 2; c++) {
         const v4 x = s->f * splat((c ? 1.018f : 0.982f) * 3.14159265f / 48000.0f);
-        const v4 g = x + x * x * x * splat(0.333f), k = (v4){ 0.17f, 0.13f, 0.09f, 0.09f };
-        const v4 a1 = splat(1.0f) / (splat(1.0f) + g * (g + k)), a2 = g * a1, a3 = g * a2, out_g = s->amp * k * splat(2.6f);
+        const v4 g = x + x * x * x * splat(0.333f), k = (v4){ 0.115f, 0.085f, 0.062f, 0.062f };
+        const v4 a1 = splat(1.0f) / (splat(1.0f) + g * (g + k)), a2 = g * a1, a3 = g * a2, out_g = s->amp * k * splat(3.4f);
         v4 z1 = s->z1[c], z2 = s->z2[c];
         for (unsigned i = 0; i < n; i++) {
             const v4 v3 = splat(out[c][i]) - z2, v1 = a1 * z1 + a2 * v3, v2 = z2 + a2 * z1 + a3 * v3;
             z1 = v1 + v1 - z1;
             z2 = v2 + v2 - z2;
             const v4 y = v1 * out_g;
-            out[c][i] = 0.16f * out[c][i] + y[0] + y[1] + y[2] + y[3];
+            out[c][i] = 0.12f * out[c][i] + y[0] + y[1] + y[2] + y[3];
         }
         s->z1[c] = z1; s->z2[c] = z2;
     }
 }
 
+/* Where to set a reader down so that it continues what the other one plays: tries every place in a
+ * 25 ms stretch behind `from`, compares the last 20 ms of both. Returns the steps behind `from`. */
+#define LOOK  80u /* points compared, every 12th sample */
+#define TRIES 100u
+static float match(const float *m, uint32_t w, float other, float from, float *alike) {
+    const uint32_t o = w - (uint32_t)other, f = w - (uint32_t)from;
+    float a[LOOK], b[LOOK + TRIES];
+    float ea = 1e-9f, best = 0.0f;
+    for (uint32_t i = 0; i < LOOK; i++) { a[i] = m[(o - 12u * i) & (SHIFTER - 1u)]; ea += a[i] * a[i]; }
+    for (uint32_t i = 0; i < LOOK + TRIES; i++) b[i] = m[(f - 12u * i) & (SHIFTER - 1u)];
+    uint32_t at = 0;
+    for (uint32_t k = 0; k < TRIES; k++) {
+        float c = 0.0f, e = 1e-9f;
+        for (uint32_t i = 0; i < LOOK; i++) { c += a[i] * b[k + i]; e += b[k + i] * b[k + i]; }
+        if (c > 0.0f && c * c > best * e) { best = c * c / e; at = 12u * k; }
+    }
+    /* then to the sample, first every third */
+    for (uint32_t step = 3u; step; step = step == 3u ? 1u : 0u) {
+        const uint32_t reach = step == 3u ? 9u : 2u, low = at > reach ? at - reach : 0u, high = at + reach;
+        best = 0.0f;
+        for (uint32_t k = low; k <= high; k += step) {
+            float c = 0.0f, e = 1e-9f;
+            for (uint32_t i = 0; i < LOOK; i++) { const float v = m[(f - k - 12u * i) & (SHIFTER - 1u)]; c += a[i] * v; e += v * v; }
+            if (c > 0.0f && c * c > best * e) { best = c * c / e; at = k; }
+        }
+    }
+    *alike = clip(root(best / ea), 0.0f, 1.0f);
+    return (float)at;
+}
+
 /* Part of the tail, an interval up or down, for the next block's input. Two readers of a short ring move
- * through it faster or slower than the writer; each fades out where it has to jump back. */
+ * through it faster or slower than the writer; each fades out where it has to jump back, and is set down
+ * again where its sound fits the other's, so that the level holds still. Two allpasses blur what is left. */
 static void climb(lush_t *s, float raw[2][N], unsigned n, float amount, int interval) {
     static const float RATIO[4][2] = { { 2.0f, 2.0f }, { 1.4983071f, 1.4983071f }, { 2.0f, 1.4983071f }, { 0.5f, 0.5f } };
-    static const float GRAIN[2] = { 5760.0f, 6240.0f };
+    static const float GRAIN[2] = { 9600.0f, 10320.0f };
+    static const uint32_t BLUR[2][2] = { { 1231, 2459 }, { 1327, 2311 } };
     const float to = 0.95f * amount, da = 0.04f * (to - s->amount) / (float)n;
     float a = s->amount;
     for (int c = 0; c < 2; c++) {
         float *m = s->shift[c], *lp = s->sh_lp[c], *hp = s->sh_hp[c];
-        const uint32_t inc = (uint32_t)(int32_t)((1.0f - RATIO[interval][c]) * (4294967296.0f / GRAIN[c]));
+        const float grain = GRAIN[c];
+        const uint32_t inc = (uint32_t)(int32_t)((1.0f - RATIO[interval][c]) * (4294967296.0f / grain));
+        const int up = (int32_t)inc < 0;
         a = s->amount;
         for (unsigned i = 0; i < n; i++) {
             const uint32_t w = s->w + i;
@@ -227,17 +264,32 @@ static void climb(lush_t *s, float raw[2][N], unsigned n, float amount, int inte
             const float x = lp[1] - hp[0];
             hp[1] += 0.019f * (x - hp[1]);
             m[w & (SHIFTER - 1u)] = x - hp[1];
-            float y = 0.0f;
+            const uint32_t now = s->grain[c];
+            float y = 0.0f, g[2];
             for (uint32_t j = 0; j < 2; j++) {
-                const uint32_t p = s->grain[c] + j * 0x80000000u;
-                const float d = 1.0f + (float)p * (GRAIN[c] / 4294967296.0f);
+                const uint32_t p = now + j * 0x80000000u, was = p - inc;
+                if (up ? was < p : was > p) { /* this one is silent now, and jumps */
+                    const float at = 1.0f + (float)p * (grain / 4294967296.0f);
+                    const float other = 1.0f + (float)(p + 0x80000000u) * (grain / 4294967296.0f) + s->place[c][j ^ 1u];
+                    s->place[c][j] = match(m, w, other, at, &s->alike[c]);
+                }
+                const float d = 1.0f + (float)p * (grain / 4294967296.0f) + s->place[c][j];
                 const uint32_t q = (uint32_t)d;
-                const float f = d - (float)q, u = (float)p * (1.0f / 4294967296.0f), bump = 4.0f * u * (1.0f - u);
-                /* the two weights' squares add up to one: the readers hear unrelated moments */
-                const float v = m[(w - q) & (SHIFTER - 1u)], z = m[(w - q - 1u) & (SHIFTER - 1u)];
-                y += bump * (1.31f - 0.31f * bump) * (v + f * (z - v));
+                const float f = d - (float)q, u = (float)p * (1.0f / 4294967296.0f), v = u < 0.5f ? 2.0f * u : 2.0f - 2.0f * u;
+                g[j] = v * v * (3.0f - 2.0f * v);   /* the two always add up to 1 */
+                const float r0 = m[(w - q + 1u) & (SHIFTER - 1u)], r1 = m[(w - q) & (SHIFTER - 1u)], r2 = m[(w - q - 1u) & (SHIFTER - 1u)], r3 = m[(w - q - 2u) & (SHIFTER - 1u)];
+                const float c1 = 0.5f * (r2 - r0), c2 = r0 - 2.5f * r1 + 2.0f * r2 - 0.5f * r3, c3 = 0.5f * (r3 - r0) + 1.5f * (r1 - r2);
+                y += g[j] * (r1 + f * (c1 + f * (c2 + f * c3)));
             }
-            s->grain[c] += inc;
+            /* readers that don't quite agree would dip halfway: that much is given back */
+            y /= root(g[0] * g[0] + g[1] * g[1] + 2.0f * s->alike[c] * g[0] * g[1]);
+            for (int j = 0; j < 2; j++) {
+                float *b = s->smear[c][j];
+                const float old = b[(w - BLUR[c][j]) & (SMEAR - 1u)], z = y + 0.6f * old;
+                b[w & (SMEAR - 1u)] = z;
+                y = old - 0.6f * z;
+            }
+            s->grain[c] = now + inc;
             a += da;
             s->sh_out[c][i] = a * y;
         }
