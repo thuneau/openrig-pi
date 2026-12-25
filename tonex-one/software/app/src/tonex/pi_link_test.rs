@@ -366,3 +366,69 @@ fn a_controller_on_the_pi_works() {
     send("name");
     assert!(run(&mut m, 2.0, |m| m.pi_controller().is_none()), "unplugged");
 }
+
+/// Records pi_host's guitar in the Pi, loops it, saves it, and plays a file from here.
+#[test]
+#[ignore = "needs a running pi_host"]
+fn the_riff_recorder_works() {
+    use crate::di_looper::LooperMode;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    let mode = |m: &TonexManager| m.di_looper.snapshot().mode;
+    m.apply(TonexIntent::DiLoopToggleRecord);
+    assert_eq!(mode(&m), LooperMode::Armed);
+    assert!(run(&mut m, 3.0, |m| mode(m) == LooperMode::Recording), "hears the guitar");
+    run(&mut m, 3.0, |_| false);
+    let while_recording = m.di_looper.snapshot();
+    assert!(while_recording.sample_count > (if slow() > 1.0 { 10_000 } else { 100_000 }) && while_recording.waveform.len() == 160, "{}", while_recording.sample_count);
+    m.apply(TonexIntent::DiLoopToggleRecord);
+    let t = Instant::now();
+    assert!(run(&mut m, 2.0, |m| mode(m) == LooperMode::Playing), "loops");
+    println!("loops after {} ms: {:?}", t.elapsed().as_millis(), m.di_looper.snapshot().note);
+    run(&mut m, 0.6, |_| false);
+    let snap = m.di_looper.snapshot();
+    assert!(snap.playhead > 0.02, "moves: {}", snap.playhead);
+    m.apply(TonexIntent::DiLoopSetTrim { start: 0.25, end: 0.5 });
+    run(&mut m, 1.5, |_| false);
+    let snap = m.di_looper.snapshot();
+    assert!((0.24..0.51).contains(&snap.playhead), "only the part chosen: {}", snap.playhead);
+    m.apply(TonexIntent::DiLoopSaveAs("first riff".into()));
+    m.apply(TonexIntent::DiLoopTogglePlay);
+    assert!(run(&mut m, 1.0, |m| mode(m) == LooperMode::Idle));
+    let saved = m.di_looper.saved_riffs.iter().find(|r| r.name == "first riff").expect("saved").path.clone();
+    let n = m.di_looper.snapshot().sample_count;
+    // The file goes to the Pi and plays there.
+    m.apply(TonexIntent::DiLoopLoadPath(saved));
+    let t = Instant::now();
+    assert!(run(&mut m, 10.0, |m| mode(m) == LooperMode::Playing), "a loaded riff plays: {:?}", m.di_looper.snapshot().note);
+    println!("a file of {} samples plays after {} ms", m.di_looper.snapshot().sample_count, t.elapsed().as_millis());
+    assert!(m.di_looper.snapshot().sample_count.abs_diff(n / 4) < 3);
+    // The longest one, from this side.
+    let count = if slow() > 1.0 { 3 } else { 30 } * 48_000;
+    let long: Vec<f32> = (0..count).map(|i| 0.3 * (i as f32 * 0.03).sin()).collect();
+    let dir = std::env::temp_dir().join("pi-long-riff.wav");
+    m.di_looper.write_test_wav(&dir, &long);
+    m.apply(TonexIntent::DiLoopLoadPath(dir));
+    let t = Instant::now();
+    assert!(run(&mut m, 30.0, |m| mode(m) == LooperMode::Playing));
+    println!("the long one plays after {} ms", t.elapsed().as_millis());
+    // No app: silence. The next app finds the riff there.
+    drop(m);
+    std::thread::sleep(Duration::from_millis(2500));
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 30.0, |m| m.di_looper.snapshot().sample_count == count), "{} connected {} {:?}", m.di_looper.snapshot().sample_count, m.is_connected(), m.error);
+    assert_eq!(mode(&m), LooperMode::Idle);
+    m.apply(TonexIntent::DiLoopTogglePlay);
+    assert!(run(&mut m, 2.0, |m| mode(m) == LooperMode::Playing));
+    m.apply(TonexIntent::DiLoopClear);
+    run(&mut m, 0.5, |_| false);
+    assert!(m.di_looper.snapshot().sample_count == 0 && mode(&m) == LooperMode::Idle);
+}

@@ -2970,6 +2970,10 @@ pub enum TonexEvent {
     PiController(String),
     /// What such a controller sent. The Pi has already run it through its MIDI map.
     PiControllerSent(crate::Message),
+    /// The riff recorder in the Pi: `mode` 0 stopped, 1 armed, 2 recording, 3 looping.
+    PiRiff { mode: u8, samples: usize, position: usize, loading: bool },
+    /// A piece of what it recorded.
+    PiRiffPiece { at: usize, samples: Vec<f32> },
     Telemetry(TonexTelemetry),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
     /// audio chip answered, so it runs on the pedal it was built for. `false` = the wrong pedal for
@@ -3873,6 +3877,17 @@ impl TonexMidi {
             return Ok(());
         }
         self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 6, u8::from(on), 0xF7])
+    }
+
+    /// A command for the riff recorder in the Pi (`raspberry-pi/engine/pi_riff.c`).
+    pub fn send_pi_riff(&mut self, command: &[u8]) -> Result<()> {
+        if !self.is_pi {
+            return Ok(());
+        }
+        let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 7];
+        m.extend_from_slice(command);
+        m.push(0xF7);
+        self.output.send(&m)
     }
 
     /// Sends A2-Full weights to the Pi (once per connection) and returns their handle: 1,871 floats
@@ -5901,6 +5916,16 @@ fn chip_uid(bytes: &[u8]) -> Option<u64> {
     Some(digits.iter().fold(0u64, |acc, &d| (acc << 4) | u64::from(d)))
 }
 
+/// Four 7-bit groups, lowest first.
+fn u28(b: &[u8]) -> usize {
+    b[..4].iter().rev().fold(0, |v, &x| (v << 7) | (x & 0x7F) as usize)
+}
+
+/// [`u28`] the other way.
+pub fn push_u28(v: usize, out: &mut Vec<u8>) {
+    out.extend((0..4).map(|i| ((v >> (7 * i)) & 0x7F) as u8));
+}
+
 pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
     // Firmware before v1.3.46 reports its changes as CC on channel 1 and Program Change.
     if bytes.len() >= 3 && (bytes[0] & 0xF0) == 0xB0 {
@@ -5919,6 +5944,14 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
             0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
             0x5D if bytes.len() == 10 && bytes[5] == 4 => {
                 return crate::Message::parse(&[bytes[6] | 0x80, bytes[7], bytes[8]]).map(TonexEvent::PiControllerSent);
+            }
+            0x5D if bytes.len() == 17 && bytes[5] == 7 => {
+                return Some(TonexEvent::PiRiff { mode: bytes[6], samples: u28(&bytes[7..]), position: u28(&bytes[11..]), loading: bytes[15] != 0 });
+            }
+            0x5D if bytes.len() > 11 && bytes[5] == 8 => {
+                let raw = unpack_7bit(&bytes[10..bytes.len() - 1]);
+                let samples = raw.chunks_exact(3).map(|b| i32::from_le_bytes([0, b[0], b[1], b[2]]) as f32 / 2_147_483_648.0).collect();
+                return Some(TonexEvent::PiRiffPiece { at: u28(&bytes[6..]), samples });
             }
             0x5D if bytes.len() >= 7 && bytes[5] == 5 => {
                 return Some(TonexEvent::PiController(String::from_utf8_lossy(&bytes[6..bytes.len() - 1]).trim().to_string()));

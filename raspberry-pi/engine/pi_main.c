@@ -4,6 +4,7 @@
 #include "pi_link.h"
 #include "pi_nam_full.h"
 #include "pi_store.h"
+#include "pi_riff.h"
 #include <string.h>
 /* Reads the pedal's boot flash at its fixed address. Must stay unused: see pi_main_init. */
 /* Its linker names, which a Linux test program has too. Only that unused code reads them. */
@@ -45,6 +46,8 @@ uint32_t pi_link_tx_take(uint8_t *d, uint32_t max) {
     ST(g_tx_r, r + n);
     return n;
 }
+
+uint32_t pi_link_tx_used(void) { return g_tx_w - LD(g_tx_r); }
 
 /* ---- usb_dev.h, for main.c ---- */
 static usb_stats_t g_stats;
@@ -200,6 +203,7 @@ static int controller_step(void) {
  *   5D 02 <crc32 5x7 bits>                  the pieces make this capture -> 5D 02 <0 stored, 1 bad, 2 no room>
  *   5D 03 <crc32 5x7 bits>                  is it here already? -> 5D 03 <0 yes, 1 no>
  *   5D 06 <1 or 0>                          the app is learning a control: what it plays must not run
+ *   5D 07 ...                               the riff recorder (pi_riff.c)
  * An A2-Full capture is stored first, then loaded like any other: the app sends its handle
  * (pi_nam_full.h) through the ordinary upload. */
 #define PI_CMD 0x5Du
@@ -215,12 +219,14 @@ static void pi_reply(uint8_t sub, const uint8_t *p, int n) {
 static void pi_command(const uint8_t *p, int n) {
     if (n < 1) return;
     if (p[0] == 0u) {
-        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x01u /* plays A2-Full */ };
+        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x03u /* plays A2-Full, records riffs */ };
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);
     } else if (p[0] == 6u && n >= 2) {
         g_ctl_learn = p[1] ? 3000u : 0u;
+    } else if (p[0] == 7u) {
+        pi_riff_command(p + 1, n - 1);
     } else if (p[0] == 1u && n >= 5) {
         uint32_t off = (uint32_t)p[1] | ((uint32_t)p[2] << 7) | ((uint32_t)p[3] << 14);
         uint8_t raw[280];
@@ -271,8 +277,10 @@ int pi_main_poll(void) {
         g_tx_mark = g_tx_w;
         g_ctl_told = ~0u;
         g_ctl_learn = 0u;
+        pi_riff_session();
         ST(g_tx_session, s);
     }
+    if (g_stats.configured && !open) pi_riff_session();
     g_stats.configured = open;
     if (controller_step()) return 1;
     uint32_t r = g_rx_r, w = LD(g_rx_w), start = r;
@@ -290,6 +298,7 @@ int pi_main_poll(void) {
         return 1;
     }
     ST(g_rx_r, r);
+    if (r == start && g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR) return pi_riff_step();
     return r != start;
 }
 
@@ -315,6 +324,7 @@ void pi_main_tick(void) {
     uint32_t t = ++g_ui_tick;
     dsp_state_t *st = dsp_state();
     if (g_ctl_learn) g_ctl_learn--;
+    pi_riff_tick(g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR);
     midi_press_tick(t);
     tempo_tick();
     spectrum_check_timeout(t);

@@ -5151,6 +5151,7 @@ impl TonexManager {
         self.device = Some(dev);
         self.clear_fw_status();
         self.had_connected_once = true;
+        self.di_looper.pi_session();
         self.draft_replayed_slot = None;
         self.clear_pending_slot_sends();
         if restore_slot {
@@ -5623,6 +5624,15 @@ impl TonexManager {
         if self.di_looper.take_auto_finished_rec() {
             self.finish_di_record_routing(true);
         }
+        let (commands, waiting) = self.di_looper.take_pi_commands();
+        if let Some(dev) = self.device.as_mut() {
+            for c in commands {
+                let _ = dev.send_pi_riff(&c);
+            }
+        }
+        if waiting {
+            self.ctx.request_repaint_after(Duration::from_millis(16));
+        }
         let di_mode = self.di_looper.snapshot().mode;
         if di_mode != crate::di_looper::LooperMode::Idle {
             self.ctx.request_repaint_after(Duration::from_millis(33));
@@ -5857,6 +5867,8 @@ impl TonexManager {
                 TonexEvent::PiFullStored(_) => {}
                 TonexEvent::PiController(name) => self.pi_controller = name,
                 TonexEvent::PiControllerSent(m) => self.pi_controller_sent.push(m),
+                TonexEvent::PiRiff { mode, samples, position, loading } => self.di_looper.on_pi_state(mode, samples, position, loading),
+                TonexEvent::PiRiffPiece { at, samples } => self.di_looper.on_pi_piece(at, &samples),
                 TonexEvent::BoardCheck { confirmed } => {
                     self.board_confirmed = Some(confirmed);
                     if !confirmed {
@@ -10779,6 +10791,9 @@ impl TonexManager {
                 if matches!(mode, LooperMode::Armed | LooperMode::Recording) {
                     let has_audio = self.di_looper.stop_record_and_play();
                     self.finish_di_record_routing(has_audio);
+                } else if crate::window_pedal::is_pi() {
+                    self.set_test_riff(false);
+                    self.di_looper.start_record();
                 } else {
                     // Remember previous route_mode (except internal Test Riff -> restore to Stereo Wet)
                     self.di_pre_rec_route = Some(self.route_mode);
@@ -12116,6 +12131,9 @@ impl TonexManager {
     }
 
     fn set_di_reamp(&mut self, playing: bool) {
+        if crate::window_pedal::is_pi() {
+            return; // the Pi loops by itself: no audio comes from the computer
+        }
         let want_reamp = playing || self.audio.input_send_enabled;
         if let Some(dev) = self.device.as_mut() {
             let _ = dev.set_param(CC_USB_REAMP, if want_reamp { 127 } else { 0 });
@@ -12123,6 +12141,9 @@ impl TonexManager {
     }
 
     fn finish_di_record_routing(&mut self, start_playing: bool) {
+        if crate::window_pedal::is_pi() {
+            return;
+        }
         let restore = self.di_pre_rec_route.take().unwrap_or(0);
         self.route_mode = restore;
         self.push_route_live();

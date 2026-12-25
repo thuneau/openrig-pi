@@ -4345,7 +4345,7 @@ fn input_inspector_card(
                 ui.painter().rect_filled(bar, CornerRadius::same(3), color);
                 ui.vertical(|ui| {
                     ui.label(RichText::new("INPUT · STAGE 0").size(10.0).color(theme::MUTED));
-                    ui.label(RichText::new(if pi { "Guitar Input & Test Riff" } else { "Guitar Input, Test Riff & DI Riff Looper" }).size(16.5).strong().color(theme::TEXT));
+                    ui.label(RichText::new(if pi { "Guitar Input & Riff Recorder" } else { "Guitar Input, Test Riff & DI Riff Looper" }).size(16.5).strong().color(theme::TEXT));
                 });
                 ui.add_space(16.0);
                 level_meter(ui, "Guitar In", in_peak, active);
@@ -4401,10 +4401,8 @@ fn input_inspector_card(
                     .color(theme::MUTED),
             );
 
-            // The Pi has no pad of its own, and its app records nothing.
-            if pi {
-                return;
-            }
+            // The Pi has no pad of its own.
+            if !pi {
             ui.add_space(4.0);
             let pad_supported = tonex.pedal_fw().input_pad();
             let is_pedal = tonex.board == Some(pod_midi::tonex::Board::ToneXPedal);
@@ -4433,6 +4431,7 @@ fn input_inspector_card(
                         .color(theme::MUTED),
                 );
             });
+            }
 
             // PC Dry DI Riff Looper (record your own guitar DI, loop it hands-free while tweaking amps/IRs/FX!)
             ui.add_space(8.0);
@@ -4440,7 +4439,7 @@ fn input_inspector_card(
             ui.add_space(6.0);
             let has_loop = di.sample_count > 0 || !di.waveform.is_empty();
             ui.horizontal_wrapped(|ui| {
-                inline_label(ui, RichText::new("DI Riff Looper:").strong().size(12.0).color(theme::TEXT));
+                inline_label(ui, RichText::new(if pi { "Riff Recorder:" } else { "DI Riff Looper:" }).strong().size(12.0).color(theme::TEXT));
 
                 let is_rec = matches!(di.mode, LooperMode::Armed | LooperMode::Recording);
                 let rec_lbl = match di.mode {
@@ -4577,7 +4576,9 @@ fn input_inspector_card(
                 }
 
                 ui.add_space(4.0);
-                os_volume_row(ui, di.os_volume, di.os_volume_absent_note, out);
+                if !pi {
+                    os_volume_row(ui, di.os_volume, di.os_volume_absent_note, out);
+                }
 
                 let total_secs = di.sample_count as f32 / SAMPLE_RATE as f32;
                 ui.add_space(4.0);

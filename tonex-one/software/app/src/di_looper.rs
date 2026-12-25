@@ -8,6 +8,7 @@
 //!   - Saves & loads custom `.wav` DI riffs in `pod_store::data_dir()/di_loops/`.
 
 mod io;
+mod on_pi;
 
 /// How the UI names the OS volume control and its muted state on this platform.
 pub use io::{MUTED_NOTE as OS_VOLUME_MUTED_NOTE, VOLUME_LABEL as OS_VOLUME_LABEL};
@@ -90,6 +91,8 @@ struct SharedState {
     set_os_volume: Option<f32>,
     /// Screenshot scenes: a demo loop at 100% OS volume; the worker leaves the real device alone.
     demo: bool,
+    /// Set in the Pi's window: the Pi records and loops, this side keeps a copy.
+    pi: Option<on_pi::OnPi>,
 }
 
 impl Default for SharedState {
@@ -109,6 +112,7 @@ impl Default for SharedState {
             os_volume: None,
             set_os_volume: None,
             demo: false,
+            pi: None,
         }
     }
 }
@@ -129,6 +133,10 @@ impl DiLooper {
 
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(SharedState::default()));
+        if crate::window_pedal::is_pi() {
+            shared.lock().unwrap().pi = Some(Default::default());
+            return DiLooper { stop, shared, loops_dir, saved_riffs, worker: None };
+        }
         let s_stop = stop.clone();
         let s_shared = shared.clone();
         let worker = thread::Builder::new()
@@ -226,11 +234,16 @@ impl DiLooper {
         } else {
             "Recording dry guitar DI…".into()
         });
+        g.pi_record();
     }
 
     /// Stops recording and returns `true` if audio was captured (ready to loop!).
     pub fn stop_record_and_play(&self) -> bool {
         let mut g = self.shared.lock().unwrap();
+        if g.pi.is_some() {
+            g.pi_finish();
+            return true; // the Pi says what became of it
+        }
         if g.samples.len() < (SAMPLE_RATE as usize) / 10 {
             // Less than 100 ms captured -> cancel cleanly
             g.samples.clear();
@@ -257,6 +270,9 @@ impl DiLooper {
         }
         let (s0, _) = trim_bounds(g.samples.len(), g.trim_start, g.trim_end);
         g.play_pos = s0;
+        if g.pi_play() {
+            return true; // it plays once the Pi has it
+        }
         g.mode = LooperMode::Playing;
         let secs = g.samples.len() as f32 / SAMPLE_RATE as f32;
         g.note = Some(format!("Looping \"{}\" ({secs:.1}s) → the Pi", g.active_name));
@@ -267,6 +283,7 @@ impl DiLooper {
         let mut g = self.shared.lock().unwrap();
         g.mode = LooperMode::Idle;
         g.note = None;
+        g.pi_send(&[0]);
     }
 
     pub fn clear(&self) {
@@ -279,6 +296,7 @@ impl DiLooper {
         g.trim_end = 1.0;
         g.play_pos = 0;
         g.note = None;
+        g.pi_clear();
     }
 
     pub fn set_trim(&self, start: f32, end: f32) {
@@ -287,11 +305,13 @@ impl DiLooper {
         let e = end.clamp((s + 0.04).min(1.0), 1.0);
         g.trim_start = s;
         g.trim_end = e;
+        g.pi_part();
     }
 
     pub fn set_gain_db(&self, db: f32) {
         let mut g = self.shared.lock().unwrap();
         g.gain_db = db.clamp(-12.0, 12.0);
+        g.pi_part();
     }
 
     pub fn save_current_as(&mut self, name: &str) -> Result<PathBuf> {
@@ -314,7 +334,7 @@ impl DiLooper {
             (g.samples[s0..s1].to_vec(), trimmed.to_string())
         };
         let path = self.loops_dir.join(format!("{safe}.wav"));
-        write_wav_mono_48k(&path, &slice)?;
+        write_wav_mono_48k(&path, &slice, if crate::window_pedal::is_pi() { 3 } else { 2 })?;
         self.refresh_saved_riffs();
         let mut g = self.shared.lock().unwrap();
         g.note = Some(format!("Saved DI riff \"{full_name}\""));
@@ -339,6 +359,7 @@ impl DiLooper {
             g.play_pos = 0;
             g.active_name = name.clone();
             g.note = Some(format!("Loaded \"{name}\" ({secs:.1}s)"));
+            g.pi_loaded();
         }
         Ok(name)
     }
@@ -416,9 +437,10 @@ fn scan_saved_riffs(dir: &Path) -> Vec<SavedDiRiff> {
     out
 }
 
-fn write_wav_mono_48k(path: &Path, samples: &[f32]) -> Result<()> {
-    let data_bytes = (samples.len() * 2) as u32;
-    let riff_size = 36u32.saturating_add(data_bytes);
+/// `width`: bytes in a sample, 2 or 3.
+fn write_wav_mono_48k(path: &Path, samples: &[f32], width: usize) -> Result<()> {
+    let data_bytes = (samples.len() * width) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes + (data_bytes & 1));
     let mut buf = Vec::with_capacity(44 + data_bytes as usize);
     buf.extend_from_slice(b"RIFF");
     buf.extend_from_slice(&riff_size.to_le_bytes());
@@ -428,14 +450,22 @@ fn write_wav_mono_48k(path: &Path, samples: &[f32]) -> Result<()> {
     buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
     buf.extend_from_slice(&1u16.to_le_bytes()); // Mono
     buf.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    buf.extend_from_slice(&(SAMPLE_RATE * 2).to_le_bytes());
-    buf.extend_from_slice(&2u16.to_le_bytes());
-    buf.extend_from_slice(&16u16.to_le_bytes());
+    buf.extend_from_slice(&(SAMPLE_RATE * width as u32).to_le_bytes());
+    buf.extend_from_slice(&(width as u16).to_le_bytes());
+    buf.extend_from_slice(&(8 * width as u16).to_le_bytes());
     buf.extend_from_slice(b"data");
     buf.extend_from_slice(&data_bytes.to_le_bytes());
     for &s in samples {
-        let q = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        buf.extend_from_slice(&q.to_le_bytes());
+        if width == 3 {
+            let q = (s.clamp(-1.0, 1.0) * 8_388_608.0).min(8_388_607.0) as i32;
+            buf.extend_from_slice(&q.to_le_bytes()[..3]);
+        } else {
+            let q = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            buf.extend_from_slice(&q.to_le_bytes());
+        }
+    }
+    if data_bytes & 1 == 1 {
+        buf.push(0);
     }
     pod_store::write_atomic(path, &buf).with_context(|| format!("writing {}", path.display()))
 }

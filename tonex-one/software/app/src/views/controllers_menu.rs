@@ -32,6 +32,8 @@ fn functions() -> [(&'static str, Vec<(&'static str, Target)>); 2] {
                 ("Wah / filter on/off", block(tx::FX_FILTER)),
                 ("Looper: record / play", Target::TonexLoopTap { index: 0 }),
                 ("Looper: stop", Target::TonexLoopStop { index: 0 }),
+                ("Riff recorder: record / loop", Target::TonexDiRec),
+                ("Riff recorder: play / stop", Target::TonexDiPlay),
             ],
         ),
         (

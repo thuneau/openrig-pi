@@ -23,6 +23,7 @@ void     pi_link_rx_put(const uint8_t *d, uint32_t n);  /* n <= room */
 uint32_t pi_link_tx_take(uint8_t *d, uint32_t max);
 
 /* Core 1. */
+uint32_t pi_link_tx_used(void);     /* bytes that wait for the network */
 int      pi_main_poll(void);        /* handles at most one message; 1 = did something */
 void     pi_main_tick(void);        /* 100 Hz, as the pedal's main loop */
 int      pi_main_init(void);        /* after dsp_init; 1 = saved presets loaded */

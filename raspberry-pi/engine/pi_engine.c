@@ -4,6 +4,7 @@
 #include "pi_link.h"
 #include "pi_par.h"
 #include "pi_store.h"
+#include "pi_riff.h"
 #include "qspi_ro.h"
 #include "param_sysex.h"
 #include "preset_store.h"
@@ -85,6 +86,8 @@ int pi_engine_init(void *pool, size_t bytes) {
     memset(pool, 0, bytes);
     size_t full = (pi_full_bytes() + 63u) & ~(size_t)63u;
     pi_full_init(pool);
+    pi_riff_init((float *)((uint8_t *)pool + full));
+    full += (PI_RIFF_BYTES + 63u) & ~63u;
     pi_platform_init((uint8_t *)pool + full, bytes - full);
     dsp_init();    /* the pedal's own factory presets on the factory capture */
     looper_init(); /* takes the rest of the pool, so it comes last, as on the pedal */
@@ -112,6 +115,9 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     float hot[PI_BLOCK], x[PI_BLOCK], l[PI_BLOCK], r[PI_BLOCK];
     for (unsigned i = 0; i < PI_BLOCK; i++) {
         x[i] = (float)in[i] * (1.0f / 8388608.0f);
+    }
+    pi_riff_block(x, PI_BLOCK);
+    for (unsigned i = 0; i < PI_BLOCK; i++) {
         /* The pedal joins two converters, one HDR_ADC_GAIN hotter. Both views of one clean
          * input give exactly that input back. */
         hot[i] = x[i] * HDR_ADC_GAIN;

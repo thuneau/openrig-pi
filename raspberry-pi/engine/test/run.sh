@@ -16,6 +16,7 @@ qemu-aarch64 -cpu cortex-a72 "$out/nam_test"
 for n in 0 1; do qemu-aarch64 -cpu cortex-a72 "$out/par_test" $n "$out/par$n.raw"; done
 cmp "$out/par0.raw" "$out/par1.raw" && echo "par_test: two cores give the same samples as one"
 ${HOSTCC:-gcc} -O2 -I"$eng" -I"$eng/../../tonex-one/nam-a2/fw" -o "$out/store_test" "$dir/store_test.c" "$eng/pi_store.c" && "$out/store_test"
+${HOSTCC:-gcc} -O2 -fsanitize=address,undefined -I"$eng" -I"$eng/include" -I"$eng/../../tonex-one/nam-a2/fw" -o "$out/riff_test" "$dir/riff_test.c" "$eng/pi_riff.c" -lm && ASAN_OPTIONS=detect_leaks=0 "$out/riff_test"
 sed -n '/^+++ b\/include\/circle\/usb\/usbaudioselect.h/,/^diff/p' "$eng/../usb/circle.patch" | sed -n 's/^+\([^+]\|$\)/\1/p' > "$out/usbaudioselect.h"
 ${HOSTCXX:-g++} -O1 -g -fsanitize=address,undefined -I"$out" -o "$out/usb_test" "$dir/usb_test.cpp" && "$out/usb_test"
 ${HOSTCXX:-g++} -O1 -g -fsanitize=address,undefined -o "$out/audio_test" "$dir/audio_test.cpp" && "$out/audio_test"
