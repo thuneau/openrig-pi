@@ -823,8 +823,9 @@ pub fn library_body(ui: &mut egui::Ui, shell: &mut CoreShell, layout: Layout, to
                         }
                         // Push skips this setlist's empty slots: the pedal keeps what it has there.
                         let replaced = match &other {
-                            _ if !connected && crate::window_pedal::is_pi() => "Connect to the Pi to push. Its presets are replaced by this setlist's; an empty slot here leaves the Pi's as it is.".to_string(),
+                            _ if !connected && crate::window_pedal::is_pi() => "Connect to the Pi to push. Its presets are replaced by this setlist's.".to_string(),
                             _ if !connected => "Connect the pedal by USB to push. Its presets are replaced by this setlist's; an empty slot here leaves the pedal's as it is.".to_string(),
+                            _ if crate::window_pedal::is_pi() => "Replaces the presets on the Pi. A slot that is empty here is emptied there too, unless its preset is only on the Pi.".to_string(),
                             Some((_, p_name)) => format!("Replaces the presets of \"{p_name}\" on the pedal; an empty slot here leaves the pedal's as it is."),
                             None => "Replaces the presets on the pedal; an empty slot here leaves the pedal's as it is.".to_string(),
                         };

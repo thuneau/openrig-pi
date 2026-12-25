@@ -616,6 +616,39 @@ pub fn preset_holds_something(p: &TonexPreset) -> bool {
         || p.cab2_ir_path.is_some()
 }
 
+fn same_pedal_name(app_name: &str, pedal_name: &str) -> bool {
+    let cut = |n: &str| pod_midi::tonex_proto::pedal_name(n, pod_midi::tonex_proto::PRESET_NAME_MAX);
+    !app_name.trim().is_empty() && cut(app_name) == cut(pedal_name)
+}
+
+/// A name and nothing else: every other setting is an empty slot's.
+fn only_named(p: &TonexPreset) -> bool {
+    let bare = |p: &TonexPreset| {
+        let mut p = p.clone();
+        p.name.clear();
+        p.v16_extras = TonexV16PresetExtras::default();
+        serde_json::to_value(p).ok()
+    };
+    !p.name.trim().is_empty() && bare(p) == bare(&TonexPreset::default())
+}
+
+/// Empty slots that had taken over the name of another setlist's preset from the device (before
+/// app v0.8.2 for the Pi) are empty again.
+fn drop_borrowed_names(setlists: &mut [TonexSetlist]) {
+    let mut wrong = Vec::new();
+    for (i, sl) in setlists.iter().enumerate() {
+        for (s, p) in sl.slots.iter().enumerate().filter(|(_, p)| only_named(p)) {
+            let owner = |(k, o): (usize, &TonexSetlist)| k != i && o.slots.get(s).is_some_and(|q| same_pedal_name(&q.name, &p.name) && !only_named(q));
+            if setlists.iter().enumerate().any(owner) {
+                wrong.push((i, s));
+            }
+        }
+    }
+    for (i, s) in wrong {
+        setlists[i].slots[s].name.clear();
+    }
+}
+
 /// Slots per bank on the TONEX Pedal's footswitches (A/B/C): a page of [`BANK_SIZE`] is five.
 pub const PEDAL_BANK_SLOTS: usize = 3;
 
@@ -1727,6 +1760,7 @@ impl PresetBank {
                 }
             }
         }
+        drop_borrowed_names(&mut self.setlists);
         if self.active_setlist >= self.setlists.len() {
             self.active_setlist = 0;
         }
@@ -6050,7 +6084,10 @@ impl TonexManager {
                         let s = start + i;
                         if s < MAX_NUM_SLOTS {
                             self.slot_filled_150[s] = entry.filled;
-                            if !entry.name.is_empty() && !self.pedal_plays_another_setlist() {
+                            if !entry.name.is_empty()
+                                && !self.pedal_plays_another_setlist()
+                                && !self.name_of_another_setlist(s, &entry.name)
+                            {
                                 if let Some(sl) = self.setlists.get_mut(self.active_setlist) {
                                     if let Some(p) = sl.slots.get_mut(s) {
                                         if p.name.is_empty() {
@@ -11305,7 +11342,42 @@ impl TonexManager {
         (2..).map(|n| format!("{base} ({n})")).find(|c| free(c)).unwrap_or_else(|| base.to_string())
     }
 
+    /// A setlist other than the one shown holds a preset of this name (as a pedal stores it) in this
+    /// slot: what the pedal reports there is left over from it, not a name this setlist lacks.
+    fn name_of_another_setlist(&self, slot: usize, pedal_name: &str) -> bool {
+        self.setlists.iter().enumerate().any(|(i, sl)| {
+            i != self.active_setlist && sl.slots.get(slot).is_some_and(|p| same_pedal_name(&p.name, pedal_name) && !only_named(p))
+        })
+    }
+
+    /// The slots a push empties on the Pi: filled there, empty in this setlist, and what they hold is
+    /// still in another setlist here. Anything the app has no copy of stays.
+    fn slots_left_over(&self, before: PedalSetlist) -> Vec<u8> {
+        if self.board != Some(tonex::Board::Pi) {
+            return Vec::new();
+        }
+        let known = match before {
+            PedalSetlist::Known(i) if i != self.active_setlist => self.setlists.get(i),
+            _ => None,
+        };
+        (1..self.slot_count().min(self.presets().len()))
+            .filter(|&s| self.slot_is_loaded(s) && !preset_holds_something(&self.presets()[s]))
+            .filter(|&s| {
+                known.and_then(|sl| sl.slots.get(s)).is_some_and(preset_holds_something)
+                    || self.pedal_session.name(s as u8).is_some_and(|n| self.name_of_another_setlist(s, n))
+            })
+            .map(|s| s as u8)
+            .collect()
+    }
+
     fn push_active_setlist_to_pedal(&mut self) {
+        let left_over = self.slots_left_over(self.pedal_setlist);
+        if left_over.contains(&self.clamp_slot(self.active_slot)) {
+            // The one playing goes too: this setlist's first preset takes over.
+            let first = self.presets().iter().position(preset_holds_something).unwrap_or(0) as u8;
+            self.active_slot = first;
+            self.selected_slot = first;
+        }
         let pedal = self.pedal_name();
         let presets = self.presets().to_vec();
         let max_slots = if self.fw_ver.is_some_and(|v| v < pod_midi::tonex_proto::SLOTS_150_FW) {
@@ -11349,6 +11421,18 @@ impl TonexManager {
             self.save_bank();
         }
         let flush_persist = self.supports_flush_persist();
+        if let Some(dev) = self.device.as_mut() {
+            if !left_over.is_empty() {
+                let _ = dev.select_slot(slot); // before its old slot goes
+            }
+            for &s in &left_over {
+                let _ = dev.clear_slot(s);
+            }
+        }
+        for &s in &left_over {
+            self.set_slot_loaded(s as usize, false);
+            self.pedal_session.forget_name(s);
+        }
         if let Some(dev) = self.device.as_mut() {
             if pushed > 0 && flush_persist {
                 let _ = dev.flush_persist();

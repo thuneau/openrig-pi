@@ -130,3 +130,75 @@ fn remembers_after_a_restart() {
     assert!(m.nam1_ready && m.nam2_ready && plays(&m, true), "both A2-Full captures are back");
     assert_eq!(m.fx[FX_REVERB].p[0], 90);
 }
+
+/// Showcase, then Main: Main's empty slots are empty again, in the app and on the Pi.
+#[test]
+#[ignore = "needs a running Pi or pi_host"]
+fn another_setlist_leaves_nothing_behind() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    let main = m.active_setlist;
+    let showcase = m.setlists.iter().position(|s| s.name == crate::tonex_artists::SHOWCASE_SETLIST_NAME).unwrap();
+    let push = |m: &mut TonexManager, idx: usize| {
+        m.apply(TonexIntent::SelectSetlist(idx));
+        run(m, 0.5, |_| false);
+        m.apply(TonexIntent::PushAllSaved);
+        if m.push_setlist_prompt.is_some() {
+            m.apply(TonexIntent::ConfirmPushSetlist { save_pedal_drafts: false });
+        }
+        run(m, 4.0, |_| false);
+        assert!(m.error.is_none(), "{:?}", m.error);
+    };
+    push(&mut m, main);
+    push(&mut m, showcase);
+    assert!((0..16).all(|s| m.slot_is_loaded(s)));
+    m.apply(TonexIntent::SelectSlot(6)); // playing a slot that Main doesn't have
+    run(&mut m, 1.0, |_| false);
+    push(&mut m, main);
+    for s in 0..16 {
+        let name = m.setlists[main].slots[s].name.clone();
+        println!("slot {}: \"{name}\" on the Pi: {}", s + 1, m.slot_is_loaded(s));
+        assert_eq!(name.is_empty(), s >= 4, "slot {}: \"{name}\"", s + 1);
+        assert_eq!(m.slot_is_loaded(s), s < 4, "slot {}", s + 1);
+    }
+    assert!(m.active_slot < 4);
+    push(&mut m, showcase); // and back
+    assert!((0..16).all(|s| m.slot_is_loaded(s) && !m.setlists[showcase].slots[s].name.is_empty()));
+    push(&mut m, main);
+    push(&mut m, main); // again: nothing may turn up
+    assert!((4..16).all(|s| !m.slot_is_loaded(s) && m.setlists[main].slots[s].name.is_empty()));
+
+    // As app v0.8.1 and before left it: Showcase in the slots, but the app takes the Pi for Main's.
+    push(&mut m, showcase);
+    m.handle_disconnect();
+    m.active_setlist = main;
+    m.pedal_setlist = PedalSetlist::Known(main);
+    m.connect_now();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 3.0, |_| false);
+    assert!((4..16).all(|s| m.slot_is_loaded(s) && m.setlists[main].slots[s].name.is_empty()), "no borrowed names");
+    push(&mut m, main);
+    assert!((4..16).all(|s| !m.slot_is_loaded(s) && m.setlists[main].slots[s].name.is_empty()));
+}
+
+/// A saved bank with the wrong names in it is put right, once, and nothing else changes.
+#[test]
+fn borrowed_names_go() {
+    let show = crate::tonex_artists::showcase_setlist();
+    let mut main = TonexSetlist::default_setlist("Main Setlist");
+    main.slots[4].name = "Tight Pop Crunch".into(); // showcase slot 5
+    main.slots[6].name = "My idea".into();
+    main.slots[7] = show.slots[7].clone(); // a real copy
+    let mut all = vec![main, show.clone()];
+    drop_borrowed_names(&mut all);
+    assert_eq!(all[0].slots[4].name, "");
+    assert_eq!((all[0].slots[6].name.as_str(), all[0].slots[7].name.as_str()), ("My idea", "Singing Wide Lead"));
+    assert_eq!(all[0].slots[0].name, "Factory A2-Lite");
+    assert!(all[1].slots.iter().zip(&show.slots).all(|(a, b)| a.name == b.name));
+}
