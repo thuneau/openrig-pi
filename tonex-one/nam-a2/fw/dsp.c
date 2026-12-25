@@ -4049,6 +4049,9 @@ static __attribute__((noinline)) void run_block_body(uint8_t blk, uint8_t cat, u
     case FXCAT_REVERB:
         g_last_rev_cfg[inst] = *fb;
         fx_reverb_set_ext_p(inst, g_dsp.fx_ext_p[blk][0], g_dsp.fx_ext_p[blk][1]);
+#ifdef OPENRIG_PI
+        fx_reverb_set_alg(inst, g_dsp.fx_ext_p[blk][2], g_dsp.fx_ext_p[blk][3]);
+#endif
         fx_process_reverb_trails(inst, bl, br, fb, g_dsp.bypass ? 0 : 1);
         break;
     case FXCAT_ACOUSTIC:

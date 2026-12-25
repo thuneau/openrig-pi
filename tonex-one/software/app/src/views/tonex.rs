@@ -219,14 +219,14 @@ fn unified_reverb_picker(
     sub_m: u8,
     out: &mut Vec<Intent>,
 ) {
-    let draw_group = |ui: &mut egui::Ui,
-                      group_lbl: &str,
-                      target_eff: usize,
-                      items: &[(u8, &str)],
-                      out: &mut Vec<Intent>| {
+    let draw_group_as = |ui: &mut egui::Ui,
+                         group_lbl: &str,
+                         target_eff: usize,
+                         items: &[(u8, &str)],
+                         active_sub: u8,
+                         out: &mut Vec<Intent>| {
         ui.horizontal_wrapped(|ui| {
             inline_label(ui, RichText::new(group_lbl).size(11.5).color(theme::MUTED));
-            let active_sub = if eff_blk == target_eff { sub_m } else { u8::MAX };
             let mut m = active_sub;
             for &(sub, nm) in items {
                 let model = fx_encode_model(blk, target_eff, sub);
@@ -266,12 +266,45 @@ fn unified_reverb_picker(
         });
     };
 
+    let draw_group = |ui: &mut egui::Ui, group_lbl: &str, target_eff: usize, items: &[(u8, &str)], out: &mut Vec<Intent>| {
+        draw_group_as(ui, group_lbl, target_eff, items, if eff_blk == target_eff { sub_m } else { u8::MAX }, out);
+    };
+
     let classic: Vec<(u8, &str)> = tm::REVERB_MODELS
         .iter()
         .enumerate()
         .map(|(i, &nm)| (i as u8, nm))
         .collect();
-    draw_group(ui, "Classic & Studio:", FX_REVERB, &classic, out);
+    // The Pi's own reverbs come first. They are ordinary types with an extra setting, so choosing an
+    // ordinary one takes that setting away.
+    let extra = tonex.v16_extras.fx_ext_p[blk];
+    let lush = (eff_blk == FX_REVERB).then(|| tm::lush_reverb(sub_m, extra)).flatten();
+    if crate::window_pedal::is_pi() {
+        ui.horizontal_wrapped(|ui| {
+            inline_label(ui, RichText::new("Lush (Pi):").size(11.5).color(theme::MUTED));
+            let mut now = lush.unwrap_or(usize::MAX);
+            for (i, (_, name)) in tm::LUSH_REVERBS.iter().enumerate() {
+                chip_value(ui, &mut now, i, *name, theme::CYAN)
+                    .on_hover_text("Full-quality stereo reverb with a slowly moving tail. On a ToneX this preset plays the standard type instead.");
+            }
+            if now != usize::MAX && Some(now) != lush {
+                let model = fx_encode_model(blk, FX_REVERB, tm::LUSH_REVERBS[now].0);
+                out.push(Intent::Tonex(TonexIntent::SetFxModel { block: blk, model }));
+                // Between lush types the other settings stay; a spring's Drip isn't a pre-delay.
+                let params = if lush.is_some() { [extra[0], extra[1], now as u8 + 1, extra[3]] } else { [0, 0, now as u8 + 1, 0] };
+                out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params }));
+            }
+        });
+    }
+    let before = out.len();
+    if lush.is_some() {
+        draw_group_as(ui, "Classic & Studio:", FX_REVERB, &classic, u8::MAX, out);
+    } else {
+        draw_group(ui, "Classic & Studio:", FX_REVERB, &classic, out);
+    }
+    if lush.is_some() && out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
+        out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [extra[0], 0, 0, 0] }));
+    }
     if tonex.supports_v16() {
         const EXT_REVERBS: [(u8, &str); 2] = [
             (pod_midi::tonex::FXEXT_AW_GALACTIC, "Airwindows Galactic"),
@@ -5534,6 +5567,9 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
             pod_midi::tonex::DELAY_REVERSE => "Reverse Delay".into(),
             _ => "Tape Delay".into(),
         },
+        FX_REVERB if tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]).is_some() => {
+            tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]).map_or("", |i| tm::LUSH_REVERBS[i].1).into()
+        }
         FX_REVERB => match sub_m {
             1 => "Plate Reverb".into(),
             2 => "Spring Reverb".into(),
@@ -7394,7 +7430,11 @@ fn block_inspector_card(
                 }
                 FX_REVERB => {
                     unified_reverb_picker(ui, tonex, blk, eff_blk, sub_m, out);
-                    fx_slider(ui, blk, 0, "Decay",   fb.p[0], pct_fmt, out);
+                    let lush = tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]);
+                    match lush {
+                        Some(i) => fx_slider(ui, blk, 0, "Decay", fb.p[0], |v| format!("{:.1} s", tm::lush_decay_secs(i, v)), out),
+                        None => fx_slider(ui, blk, 0, "Decay", fb.p[0], pct_fmt, out),
+                    };
                     fx_slider(ui, blk, 1, "Damping", fb.p[1], pct_fmt, out);
                     fx_slider(ui, blk, 2, "Mix",     fb.p[2], pct_fmt, out);
                     if fb.p[2] > 64 {
@@ -7430,7 +7470,23 @@ fn block_inspector_card(
                             out,
                         );
                     }
-                    if sub_m == 2 || sub_m >= 5 {
+                    if lush.is_some() {
+                        v148_ext_p_slider(
+                            ui, tonex, blk, 1, "Pre-delay",
+                            "How long after the note the reverb begins",
+                            0,
+                            |v| if v == 0 { "Default".into() } else { format!("{:.0} ms", f32::from(v - 1) * 250.0 / 126.0) },
+                            out,
+                        );
+                        v148_ext_p_slider(
+                            ui, tonex, blk, 3, "Bass decay",
+                            "How long the lows ring compared with the rest: 1.0 x is the same",
+                            0,
+                            |v| if v == 0 { "Default".into() } else { format!("{:.1} x", 0.4 + f32::from(v - 1) * 2.1 / 126.0) },
+                            out,
+                        );
+                    }
+                    if sub_m == 2 || sub_m >= 5 || lush.is_some() {
                         v143_ext_p_slider(
                             ui,
                             tonex,

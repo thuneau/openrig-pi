@@ -245,8 +245,18 @@ typedef struct {
     uint32_t      clr_slow_off;
     plate_t       pl;          /* Studio Plate / Cloud tank layout and state (pl.mode 0: Freeverb) */
     spring_state_t sp;         /* v1.6 (#76): clean-room MIT Spring Reverb state (uses t->plate_fast) */
+#ifdef OPENRIG_PI
+    uint8_t       alg, bass_cc; /* preserved across rev_clear_inst, like mod_cc */
+    uint8_t       lush;         /* the lush reverb set up in g_lush now, 0 = none */
+    float         lush_in;      /* input into it, 0..1 */
+#endif
 } rev_inst_t;
 static rev_inst_t g_rev[FX_TIME_INSTANCES];
+#ifdef OPENRIG_PI
+#include "fx_lush.h"
+static uint8_t *g_lush[FX_TIME_INSTANCES];
+static uint32_t g_lush_used[FX_TIME_INSTANCES]; /* bytes from the start that may not be zero */
+#endif
 
 typedef struct {
     float   b0, b1, b2, a1, a2;
@@ -1241,6 +1251,15 @@ void fx_init(void) {
     memset(g_fx_beat_cycles, 0, sizeof(g_fx_beat_cycles));
     if (!g_dly_sdram_ok && sdram_ok()) g_dly_sdram_ok = dly_sdram_claim() ? 1u : 0u;
     if (sdram_ok()) plate_sdram_claim();
+#ifdef OPENRIG_PI
+    for (int k = 0; k < FX_TIME_INSTANCES; k++) {
+        if (!g_lush[k]) {
+            g_lush[k] = (uint8_t *)sdram_alloc(LUSH_BYTES + 64u);
+            if (g_lush[k]) g_lush[k] = (uint8_t *)(((uintptr_t)g_lush[k] + 63u) & ~(uintptr_t)63u);
+            g_lush_used[k] = LUSH_BYTES;
+        }
+    }
+#endif
     if (!g_eq_slots && sdram_ok()) {
         g_eq_slots = (eq_slot_cache_t *)sdram_alloc(FX_ASSIGNABLE_SLOTS * sizeof(eq_slot_cache_t));
     }
@@ -3370,6 +3389,14 @@ void fx_reverb_set_ext_p(int inst, uint8_t mod_cc, uint8_t drip_cc) {
     R->drip_cc = drip_cc & 0x7Fu;
 }
 
+#ifdef OPENRIG_PI
+void fx_reverb_set_alg(int inst, uint8_t alg, uint8_t bass_cc) {
+    rev_inst_t *R = &g_rev[inst & (FX_TIME_INSTANCES - 1)];
+    R->alg = alg & 0x7Fu;
+    R->bass_cc = bass_cc & 0x7Fu;
+}
+#endif
+
 #define REV_TANK_BYTES       ((uint32_t)sizeof(rev_tank_t))
 #define REV_PLATE_SLOW_BYTES ((uint32_t)(PLATE_SLOW_SAMPLES * sizeof(float)))
 #define REV_CLR_FAST_CHUNK   4096u
@@ -3383,6 +3410,9 @@ static void rev_begin_clear(rev_inst_t *R, int need_slow) {
     uint8_t drip_cc = R->drip_cc;
     uint8_t td = R->tank_dirty;
     uint8_t pd = R->plate_dirty;
+#ifdef OPENRIG_PI
+    const uint8_t alg = R->alg, bass_cc = R->bass_cc;
+#endif
     memset(R, 0, sizeof(*R));
     R->t = t;
     R->plate_mem = pm;
@@ -3391,6 +3421,10 @@ static void rev_begin_clear(rev_inst_t *R, int need_slow) {
     R->drip_cc = drip_cc;
     R->tank_dirty = td;
     R->plate_dirty = pd;
+#ifdef OPENRIG_PI
+    R->alg = alg;
+    R->bass_cc = bass_cc;
+#endif
 #if defined(__arm__)
     uint32_t fo = (td && t) ? 0u : REV_TANK_BYTES;
     uint32_t so = (need_slow && pd && pm) ? 0u : REV_PLATE_SLOW_BYTES;
@@ -3562,6 +3596,67 @@ static inline __attribute__((always_inline)) void rev_clear_dry_step(rev_inst_t 
     R->dry_cut_slew = dc;
 }
 
+#ifdef OPENRIG_PI
+/* p0 Decay, p1 Damping, p2 Mix, p3 Width; the extra settings are Modulation, Pre-delay and Bass decay,
+ * 0 = the reverb's own. Returns 0 when this block isn't a lush reverb. */
+static int rev_lush_block(int inst, rev_inst_t *R, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en) {
+    static const uint8_t TYPE_OF[LUSH_TYPES] = { 0u, 5u, 3u }; /* Hall, Studio Plate, Studio Room */
+    const uint8_t type = (R->alg >= 1u && R->alg <= LUSH_TYPES && fx_sub_model(b->model) == TYPE_OF[R->alg - 1u] && g_lush[inst]) ? R->alg : 0u;
+    if (!type) {
+        if (R->lush) rev_begin_clear(R, 1);
+        return 0;
+    }
+    if (R->lush != type) {
+        if (g_lush_used[inst]) { /* a little in every block: silence for some 4 ms */
+            const uint32_t n = g_lush_used[inst] < 98304u ? g_lush_used[inst] : 98304u;
+            g_lush_used[inst] -= n;
+            memset(g_lush[inst] + g_lush_used[inst], 0, n);
+            R->lush = 0u;
+            rev_clear_dry_step(R, l, r, b, input_en);
+            return 1;
+        }
+        fx_lush[type - 1u].start(g_lush[inst]);
+        R->lush = type;
+        R->mix_slew = 0.0f;
+    }
+    g_lush_used[inst] = LUSH_BYTES;
+    const rig_fx_t *fx = &fx_lush[type - 1u];
+    float knob[RIG_FX_KNOBS] = { 0 };
+    knob[LUSH_DECAY] = fx_lush_decay(type, (float)b->p[0] * (1.0f / 127.0f));
+    knob[LUSH_DAMP]  = (float)b->p[1] * (1.0f / 127.0f);
+    knob[LUSH_MOD]   = R->mod_cc ? (float)(R->mod_cc - 1u) * (1.0f / 126.0f) : fx->knob[LUSH_MOD].normal;
+    knob[LUSH_PRE]   = R->drip_cc ? (float)(R->drip_cc - 1u) * (250.0f / 126.0f) : fx->knob[LUSH_PRE].normal;
+    knob[LUSH_BASS]  = R->bass_cc ? 0.4f + (float)(R->bass_cc - 1u) * (2.1f / 126.0f) : fx->knob[LUSH_BASS].normal;
+    float in_l[DSP_BLOCK_SIZE], in_r[DSP_BLOCK_SIZE], wl[DSP_BLOCK_SIZE], wr[DSP_BLOCK_SIZE];
+    float in_pk = 0.0f, ins = R->lush_in;
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        ins += input_en ? 1.0f / 240.0f : -1.0f / 240.0f; /* 5 ms */
+        if (ins > 1.0f) ins = 1.0f; else if (ins < 0.0f) ins = 0.0f;
+        const float g = 0.5f * sw_fade_shape(ins);
+        in_l[i] = g * l[i];
+        in_r[i] = g * r[i];
+        const float a = f_abs(in_l[i]), c = f_abs(in_r[i]);
+        if (a > in_pk) in_pk = a;
+        if (c > in_pk) in_pk = c;
+    }
+    R->lush_in = ins;
+    fx->process(g_lush[inst], in_l, in_r, wl, wr, DSP_BLOCK_SIZE, knob);
+    float mix_tgt, dry_cut_tgt, mix = R->mix_slew;
+    rev_mix_params(b->p[2], input_en, &mix_tgt, &dry_cut_tgt);
+    const float width = (float)b->p[3] * (1.0f / 127.0f); /* 0 = mono, 100 % = as wide as it is */
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        mix += 0.008f * (mix_tgt - mix);
+        const float w1 = mix * (0.5f * width + 0.5f), w2 = mix * (0.5f * (1.0f - width));
+        const float yl = wl[i], yr = wr[i];
+        wl[i] = yl * w1 + yr * w2;
+        wr[i] = yr * w1 + yl * w2;
+    }
+    R->mix_slew = mix;
+    rev_finish(R, l, r, wl, wr, in_pk, input_en, dry_cut_tgt);
+    return 1;
+}
+#endif
+
 __attribute__((section(".itcm"), optimize("Os")))
 void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en) {
     rev_inst_t *R = &g_rev[inst & (FX_TIME_INSTANCES - 1)];
@@ -3586,6 +3681,9 @@ void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLO
         return;
     }
 
+#ifdef OPENRIG_PI
+    if (rev_lush_block(inst & (FX_TIME_INSTANCES - 1), R, l, r, b, input_en)) return;
+#endif
     uint8_t mode = fx_sub_model(b->model);
     if (mode >= 5u) { /* 5 Studio Plate, 6 Cloud, 7 Shimmer Plate: the float tank */
         if (ext_itcm_ready() && R->plate_mem) {

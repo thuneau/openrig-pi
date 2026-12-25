@@ -13,6 +13,7 @@ ref=$eng/deps/tone3000-embedded/reference
 "${p}gcc" -O2 -static -no-pie $inc "-DA2_REF=\"$ref/a2_reference.h\"" -o "$out/nam_test" "$dir/nam_test.c" "$ref/a2_reference.c" "$out/o/librigengine.a" -lm
 qemu-aarch64 -cpu cortex-a72 "$out/nam_test"
 "${p}gcc" -O2 -static -no-pie -pthread $inc -o "$out/par_test" "$dir/par_test.c" "$out/o/librigengine.a" -lm
+"${p}gcc" -O2 -static -no-pie -pthread $inc -o "$out/lush_test" "$dir/lush_test.c" "$out/o/librigengine.a" -lm && qemu-aarch64 -cpu cortex-a72 "$out/lush_test"
 for n in 0 1; do qemu-aarch64 -cpu cortex-a72 "$out/par_test" $n "$out/par$n.raw"; done
 cmp "$out/par0.raw" "$out/par1.raw" && echo "par_test: two cores give the same samples as one"
 ${HOSTCC:-gcc} -O2 -I"$eng" -I"$eng/../../tonex-one/nam-a2/fw" -o "$out/store_test" "$dir/store_test.c" "$eng/pi_store.c" && "$out/store_test"

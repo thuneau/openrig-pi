@@ -40,6 +40,22 @@ pub const PITCH_MODELS: [&str; 8] = [
 ];
 pub const DELAY_MODELS: [&str; 8] =
     ["Tape Stereo", "Ping-Pong", "Crisp Digital", "Analog BBD", "Modulated Delay", "Slapback", "4-Tap Modulated", "Reverse"];
+/// The Pi's own reverbs (`raspberry-pi/engine/fx_lush.c`): the type each one is stored as, which is what
+/// a pedal plays instead, and its name. The block's third extra setting is the number here plus 1.
+pub const LUSH_REVERBS: [(u8, &str); 3] = [(0, "Lush Hall"), (5, "Lush Plate"), (3, "Lush Room")];
+
+/// Which of [`LUSH_REVERBS`] a reverb of type `sub` with these extra settings is.
+pub fn lush_reverb(sub: u8, extra: [u8; 4]) -> Option<usize> {
+    let i = (extra[2] as usize).checked_sub(1)?;
+    (LUSH_REVERBS.get(i)?.0 == sub).then_some(i)
+}
+
+/// What its Decay knob means, in seconds (middle notes, about).
+pub fn lush_decay_secs(i: usize, knob: u8) -> f32 {
+    let (from, to) = [(0.6f32, 18.0f32), (0.4, 8.0), (0.15, 2.1)][i];
+    from * (to / from).powf(f32::from(knob.min(127)) / 127.0)
+}
+
 pub const REVERB_MODELS: [&str; 8] =
     ["Hall", "Plate", "Spring", "Studio Room", "Ambient Shimmer (+1 Oct)", "Studio Plate", "Cloud", "Shimmer Plate"];
 pub const ACOUSTIC_MODELS: [&str; 6] = ["Dreadnought", "Jumbo", "Parlor", "Nylon", "12-String Dread", "12-String Jumbo"];

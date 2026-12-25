@@ -12,7 +12,7 @@ ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-strict-alias
 	'-Dsection(x)=__unused__' '-Doptimize(x)=__unused__' \
 	-I$(ENGINE)/include -I$(ENGINE) -I$(ENGINE_FW) $(ENGINE_EXTRA)
 ENGINE_OBJ = $(addprefix $(ENGINE_OUT)/fw_,$(addsuffix .o,$(ENGINE_SRC))) \
-	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/pi_nam.o $(ENGINE_OUT)/pi_par.o $(ENGINE_OUT)/pi_main.o $(ENGINE_OUT)/pi_riff.o $(ENGINE_OUT)/pi_store.o $(ENGINE_OUT)/nam_a2full.o $(ENGINE_OUT)/default_capture.o \
+	$(ENGINE_OUT)/pi_engine.o $(ENGINE_OUT)/pi_platform.o $(ENGINE_OUT)/pi_nam.o $(ENGINE_OUT)/pi_par.o $(ENGINE_OUT)/pi_main.o $(ENGINE_OUT)/pi_riff.o $(ENGINE_OUT)/fx_lush.o $(ENGINE_OUT)/pi_store.o $(ENGINE_OUT)/nam_a2full.o $(ENGINE_OUT)/default_capture.o \
 	$(ENGINE_OUT)/nam_a2lite.o $(ENGINE_OUT)/namb_reader.o
 ENGINE_HDR = $(wildcard $(ENGINE_FW)/*.h $(ENGINE)/*.h $(ENGINE_DEP)/engines/cortex-a76/*/*.h) $(ENGINE)/engine.mk \
 	$(ENGINE_DEP)/engines/cortex-m7/a2lite/nam_a2lite.h
@@ -28,6 +28,9 @@ $(ENGINE_OUT)/pi_main.o: $(ENGINE_FW)/main.c
 $(ENGINE_OUT)/pi_%.o: $(ENGINE)/pi_%.c $(ENGINE_HDR)
 	@mkdir -p $(ENGINE_OUT)
 	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wextra -c -o $@ $<
+$(ENGINE_OUT)/fx_lush.o: $(ENGINE)/fx_lush.c $(ENGINE_HDR)
+	@mkdir -p $(ENGINE_OUT)
+	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wextra -O3 -ffast-math -c -o $@ $<
 $(ENGINE_OUT)/default_capture.o: $(ENGINE)/default_capture.S $(ENGINE_DEP)/weights/a2lite.namb $(ENGINE_OUT)/capture.bin
 	@mkdir -p $(ENGINE_OUT)
 	@$(ENGINE_CC) $(ENGINE_CFLAGS) -Wa,-I$(ENGINE) '-DCAPTURE_BIN="$(ENGINE_OUT)/capture.bin"' -c -o $@ $<

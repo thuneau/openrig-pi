@@ -432,3 +432,45 @@ fn the_riff_recorder_works() {
     run(&mut m, 0.5, |_| false);
     assert!(m.di_looper.snapshot().sample_count == 0 && mode(&m) == LooperMode::Idle);
 }
+
+/// A lush reverb is saved with its preset, on both sides, and comes back.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_lush_reverb_is_kept() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    let slot = m.active_slot;
+    let other = u8::from(slot == 0);
+    let want = [40, 30, 2, 90];
+    m.apply(TonexIntent::SetFxModel { block: FX_REVERB, model: 5 });
+    m.apply(TonexIntent::SetV16FxExtP { block: FX_REVERB, params: want });
+    run(&mut m, 1.0, |_| false);
+    assert!(m.is_slot_dirty(slot));
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)), "saved: {:?} {:?}", m.status, m.error);
+    m.apply(TonexIntent::SelectSlot(other));
+    run(&mut m, 1.5, |_| false);
+    assert_ne!(m.v16_extras.fx_ext_p[FX_REVERB], want);
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 1.5, |_| false);
+    assert_eq!(m.v16_extras.fx_ext_p[FX_REVERB], want);
+    assert!(!m.is_slot_dirty(slot), "comes back as saved");
+    drop(m);
+    std::thread::sleep(Duration::from_millis(1500));
+    // What the Pi itself kept, asked for by a new app.
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.v16_extras.fx_ext_p[FX_REVERB] = [0; 4];
+    m.try_connect();
+    assert!(run(&mut m, 8.0, |m| m.is_connected()));
+    run(&mut m, 3.0, |_| false);
+    note(&m, "a new app");
+    m.apply(TonexIntent::PullSlotFromPedal(slot));
+    assert!(run(&mut m, 8.0, |m| m.v16_extras.fx_ext_p[FX_REVERB] == want), "{:?} {:?} {:?}", m.v16_extras.fx_ext_p[FX_REVERB], m.status, m.error);
+}
