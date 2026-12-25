@@ -1,6 +1,6 @@
 // The USB audio interface: what is plugged in, which input is the guitar and which outputs play.
-// The choice is remembered for each interface in audio.cfg on the card: "vvvv:pppp input outputs"
-// per line, input from 1, outputs as a bit mask of pairs. Included by kernel.cpp. Core 0 only.
+// The choice is remembered for each interface in audio.cfg on the card: "vvvv:pppp input outputs
+// reserve" per line: input from 1, outputs as a bit mask of pairs, the reserve in samples (144 if missing). Included by kernel.cpp. Core 0 only.
 namespace Interface {
 struct Seen {const void *device=nullptr;u16 vendor=0,product=0;char name[48]="";u8 *config=nullptr;unsigned length=0;bool audio=false,fullSpeed=false;};
 static Seen seen[4];
@@ -11,7 +11,8 @@ static unsigned ins=0,outs=0,inBits=0,outBits=0;
 static unsigned input=0,pairs=1;        // read by the USB interrupt
 static constexpr unsigned maxChannels=32;
 static unsigned peaks[maxChannels];
-struct Choice {u16 vendor,product;u8 input;u32 pairs;};
+struct Choice {u16 vendor,product;u8 input;u32 pairs;u8 reserve;};
+static bool slow=false;                 // full speed USB: a packet is a whole millisecond
 static Choice choices[16];
 static unsigned count=0;
 static const char file[]="SD:/audio.cfg";
@@ -67,7 +68,14 @@ static bool Parse(const char *&s,Choice &c)
 	unsigned v,p,i,o;
 	if(!Number(s,16,v) || *s++!=':' || !Number(s,16,p) || *s++!=' ' || !Number(s,10,i) || *s++!=' ' || !Number(s,10,o)) return false;
 	if(v>0xFFFF || p>0xFFFF || i<1 || i>maxChannels) return false;
-	c={u16(v),u16(p),u8(i-1),o};
+	unsigned r=144;
+	if(*s==' ')
+	{
+		s++;
+		if(!Number(s,10,r)) return false;
+	}
+	if(r!=144 && r!=96 && r!=64) return false;
+	c={u16(v),u16(p),u8(i-1),o,u8(r)};
 	return true;
 }
 static void Remember(const Choice &c)
@@ -102,7 +110,7 @@ static bool Save()
 	for(unsigned i=0;i<count;i++)
 	{
 		CString line;
-		line.Format("%04x:%04x %u %u\n",choices[i].vendor,choices[i].product,choices[i].input+1u,choices[i].pairs);
+		line.Format("%04x:%04x %u %u %u\n",choices[i].vendor,choices[i].product,choices[i].input+1u,choices[i].pairs,unsigned(choices[i].reserve));
 		text.Append(line);
 	}
 	FIL f;
@@ -115,7 +123,7 @@ static bool Save()
 }
 static bool Fits(const Choice &c)
 {
-	return c.input<ins && c.pairs && !(outs/2<32 && c.pairs>>(outs/2));
+	return c.input<ins && c.pairs && (c.reserve==144 || !slow) && !(outs/2<32 && c.pairs>>(outs/2));
 }
 static void Apply()
 {
@@ -123,6 +131,7 @@ static void Apply()
 	bool ok=c && Fits(*c);
 	::Store(input,ok?c->input:0);
 	::Store(pairs,ok?c->pairs:1);
+	::Store(audio.reserve,ok?c->reserve:144);
 }
 // From the app: one line as in the file, for the interface that is plugged in.
 static bool Command(const u8 *data,unsigned size)
@@ -140,7 +149,7 @@ static bool Command(const u8 *data,unsigned size)
 static void Using(const Seen &s,unsigned rx,unsigned tx,unsigned rxBits,unsigned txBits)
 {
 	vendor=s.vendor;product=s.product;strcpy(name,s.name);
-	ins=rx;outs=tx;inBits=rxBits;outBits=txBits;
+	slow=s.fullSpeed;ins=rx;outs=tx;inBits=rxBits;outBits=txBits;
 	for(auto &p:peaks) p=0;
 	Apply();
 	state="playing";
@@ -166,8 +175,8 @@ static void Json(CString &reply)
 		list.Append(n);
 	}
 	reply.Format("{\"state\":\"%s\",\"name\":\"%s\",\"id\":\"%04x:%04x\",\"ins\":%u,\"outs\":%u,\"inbits\":%u,\"outbits\":%u,"
-		"\"input\":%u,\"pairs\":%u,\"peaks\":[%s]}",state,name,vendor,product,ins,outs,inBits,outBits,
-		input+1,pairs,(const char *)list);
+		"\"input\":%u,\"pairs\":%u,\"reserve\":%u,\"slow\":%u,\"peaks\":[%s]}",state,name,vendor,product,ins,outs,inBits,outBits,
+		input+1,pairs,audio.reserve,unsigned(slow),(const char *)list);
 }
 // Everything about the devices, to find out why one doesn't work.
 static void Describe(CString &reply)

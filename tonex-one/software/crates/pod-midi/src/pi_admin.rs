@@ -48,6 +48,8 @@ pub struct PiStatus {
     /// Cores for the captures, 1 or 2 (0 = before v0.11.0), and whether both had work just now.
     pub cores: u8,
     pub shared: u8,
+    /// Time per audio block in us (0 = before v0.12.0: 1000).
+    pub block: u32,
 }
 
 impl PiStatus {
@@ -166,6 +168,10 @@ pub struct PiAudio {
     pub input: u32,
     /// Bit 0 = outputs 1 and 2, bit 1 = 3 and 4...
     pub pairs: u32,
+    /// Samples held against dropouts: 144, 96 or 64 (0 = before v0.12.0, fixed at 144).
+    pub reserve: u32,
+    /// Its USB packets are a whole millisecond: only 144 works.
+    pub slow: u8,
     /// The highest level at each input since the last question, 0 to 8388607.
     pub peaks: Vec<u32>,
 }
@@ -175,9 +181,13 @@ pub fn audio(host: &str) -> Res<PiAudio> {
     serde_json::from_slice(&b).map_err(|_| "The Pi's answer about its interface isn't readable".into())
 }
 
-/// Which input is the guitar and which outputs play. The Pi remembers it for this interface.
-pub fn set_audio(host: &str, key: &OwnerKey, id: &str, input: u32, pairs: u32) -> Res<()> {
-    command(host, key, AUDIO, format!("{id} {input} {pairs}").as_bytes(), QUICK, &|_| {}).map_err(|e| plain(e, "this input and output"))
+/// Which input is the guitar, which outputs play, and the reserve (0 on a Pi before v0.12.0). The Pi remembers it for this interface.
+pub fn set_audio(host: &str, key: &OwnerKey, id: &str, input: u32, pairs: u32, reserve: u32) -> Res<()> {
+    let mut text = format!("{id} {input} {pairs}");
+    if reserve > 0 {
+        text += &format!(" {reserve}");
+    }
+    command(host, key, AUDIO, text.as_bytes(), QUICK, &|_| {}).map_err(|e| plain(e, "this input and output"))
 }
 
 /// One or two cores for the captures. Also starts the Pi's numbers again.
@@ -364,13 +374,15 @@ mod tests {
         let a = audio(&host).unwrap();
         println!("{a:?}");
         assert_eq!((a.state.as_str(), a.name.as_str(), a.ins, a.outs), ("playing", "RME Babyface Pro", 12, 12));
-        set_audio(&host, &key, &a.id, 3, 3).unwrap();
+        assert_eq!(a.reserve, 144);
+        set_audio(&host, &key, &a.id, 3, 3, 96).unwrap();
         let b = audio(&host).unwrap();
-        assert_eq!((b.input, b.pairs, b.peaks.len()), (3, 3, 12));
+        assert_eq!((b.input, b.pairs, b.reserve, b.peaks.len()), (3, 3, 96, 12));
+        assert!(set_audio(&host, &key, &a.id, 3, 3, 48).is_err());
         for (id, i, p) in [(a.id.as_str(), 13, 1), (&a.id, 0, 1), (&a.id, 1, 0), (&a.id, 1, 64), ("2708:0006", 1, 1)] {
-            assert!(set_audio(&host, &key, id, i, p).is_err(), "{id} {i} {p}");
+            assert!(set_audio(&host, &key, id, i, p, 144).is_err(), "{id} {i} {p}");
         }
-        assert!(set_audio(&host, &other, &a.id, 1, 1).is_err());
+        assert!(set_audio(&host, &other, &a.id, 1, 1, 144).is_err());
         assert_eq!(audio(&host).unwrap().input, 3);
         set_cores(&host, &key, 1).unwrap();
         std::thread::sleep(Duration::from_secs(3));

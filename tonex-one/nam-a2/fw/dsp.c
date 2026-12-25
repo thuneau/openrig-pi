@@ -157,8 +157,13 @@ enum {
 #elif DSP_BLOCK_SIZE == 24
 #define SW_SLICE_CYC 45000u
 #define SW_COMMIT_CLEAR_BYTES 6144u
+#ifdef OPENRIG_PI /* whole steps of the captures' own size (PAR_STEP) */
+#define SW_PREWARM_MIN_SAMPLES 12u
+#define SW_PREWARM_MAX_SAMPLES 24u
+#else
 #define SW_PREWARM_MIN_SAMPLES 8u
 #define SW_PREWARM_MAX_SAMPLES 16u
+#endif
 #define SW_DLY_TIDY_SAMPLES 4096u /* unused SDRAM delay memory cleared per idle slice (16 KB, ~50 us) */
 #else
 #define SW_SLICE_CYC 90000u
@@ -1579,6 +1584,9 @@ static int nam_warm_step(nam_warm_t *j, uint32_t t0) {
     while (want > 0u && j->rem > 0u) {
         uint32_t n = SW_PREWARM_MAX_SAMPLES;
         if (n > want) n = want;
+#ifdef OPENRIG_PI
+        if (n > 12u) n -= n % 12u;
+#endif
         if (n > j->rem) n = j->rem;
         uint32_t c0 = board_cycles();
         nam_a2lite_process(&g_inst[e], in_p, out_p, (int)n);
@@ -3713,7 +3721,7 @@ void dsp_init(void) {
 }
 
 #ifdef OPENRIG_PI /* shared captures: a second core plays one of two, within the same block */
-#define PAR_STEP 16 /* the engines' own step */
+#define PAR_STEP 12 /* the captures' own step: other sizes cost them far more */
 static struct {
     float    in[DSP_BLOCK_SIZE] __attribute__((aligned(64)));
     float    out[DSP_BLOCK_SIZE] __attribute__((aligned(64)));

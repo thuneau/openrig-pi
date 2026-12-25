@@ -10,7 +10,8 @@
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL " __VA_ARGS__); printf("\n"); } } while (0)
-#define SEC(s) ((int)((s) * 1000))
+#define MS (48 / (int)PI_BLOCK)
+#define SEC(s) ((int)((s) * 1000 * MS))
 
 static uint32_t rng = 1u;
 static float noise(void) { rng = rng * 1664525u + 1013904223u; return (float)(int32_t)rng / 2147483648.0f; }
@@ -26,9 +27,9 @@ static float string_step(void) {
     return y;
 }
 static long frame;
-static void guitar(int32_t in[48]) {
+static void guitar(int32_t in[PI_BLOCK]) {
     static const int notes[4] = { 436, 291, 218, 327 };
-    for (int i = 0; i < 48; i++, frame++) {
+    for (int i = 0; i < (int)PI_BLOCK; i++, frame++) {
         if (frame % 24000 == 0) pluck(notes[(frame / 24000) & 3], 0.25f);
         in[i] = (int32_t)(string_step() * 8388607.0f);
     }
@@ -38,13 +39,13 @@ static void idle(void) { for (int k = 0; k < 4 && pi_engine_idle(); k++) {} }
 typedef struct { double sum; float peak, step; int clipped; } stats_t;
 static float prev_l;
 static void run(int blocks, int silent, stats_t *s, FILE *f) {
-    int32_t in[48], out[96];
+    int32_t in[PI_BLOCK], out[2 * PI_BLOCK];
     memset(s, 0, sizeof *s);
     for (int b = 0; b < blocks; b++) {
         if (silent) memset(in, 0, sizeof in); else guitar(in);
         pi_engine_process(in, out);
         idle();
-        for (int i = 0; i < 96; i++) {
+        for (int i = 0; i < 2 * (int)PI_BLOCK; i++) {
             float v = (float)out[i] / 8388608.0f;
             if (fabsf(v) > s->peak) s->peak = fabsf(v);
             if (out[i] >= 8388607 || out[i] <= -8388608) s->clipped++;
@@ -53,7 +54,7 @@ static void run(int blocks, int silent, stats_t *s, FILE *f) {
             if (f) fwrite(&v, 4, 1, f);
         }
     }
-    s->sum = 10.0 * log10(s->sum / (96.0 * blocks) + 1e-20);
+    s->sum = 10.0 * log10(s->sum / (2.0 * PI_BLOCK * blocks) + 1e-20);
 }
 
 int main(int argc, char **argv) {
@@ -75,12 +76,12 @@ int main(int argc, char **argv) {
     }
 
     /* Bypass at level 8 is the dry input at quarter level, on both sides. */
-    int32_t in[48], out[96];
-    run(100, 0, &s, NULL);
+    int32_t in[PI_BLOCK], out[2 * PI_BLOCK];
+    run(100 * MS, 0, &s, NULL);
     double err = 0;
-    for (int b = 0; b < 200; b++) {
+    for (int b = 0; b < 200 * MS; b++) {
         guitar(in); pi_engine_process(in, out); idle();
-        for (int i = 0; i < 48; i++) for (int c = 0; c < 2; c++) {
+        for (int i = 0; i < (int)PI_BLOCK; i++) for (int c = 0; c < 2; c++) {
             double e = fabs(out[2 * i + c] - in[i] * 0.25); if (e > err) err = e;
         }
     }
@@ -101,9 +102,9 @@ int main(int argc, char **argv) {
         CHECK(!s.clipped, "preset %u clipped", p);
         /* Off and on again: NAM and cab must change the sound, and nothing may jump. */
         for (unsigned op = PI_CMD_GATE; op <= PI_CMD_REVERB; op++) {
-            pi_engine_command(op, 0); run(40, 0, &s, NULL);
+            pi_engine_command(op, 0); run(40 * MS, 0, &s, NULL);
             CHECK(s.step < 0.25f, "preset %u block %u off: jump %.3f", p, op, s.step);
-            pi_engine_command(op, 1); run(40, 0, &s, NULL);
+            pi_engine_command(op, 1); run(40 * MS, 0, &s, NULL);
             CHECK(s.step < 0.25f, "preset %u block %u on: jump %.3f", p, op, s.step);
         }
         run(SEC(2), 0, &s, NULL);

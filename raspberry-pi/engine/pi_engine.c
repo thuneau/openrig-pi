@@ -13,6 +13,8 @@
 #include "looper.h"
 #include "out_route.h"
 
+_Static_assert(PI_BLOCK == DSP_BLOCK_SIZE, "pi_engine.h and engine.mk agree");
+
 #define SMOOTH  (1.0f / 480.0f) /* 10 ms */
 
 static const uint8_t k_block[8] = {
@@ -127,7 +129,7 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
             out[2u * i + (unsigned)c] = (int32_t)v[c];
         }
     }
-    if (++g_ticks >= 10u) { /* 100 Hz, as the pedal's main loop */
+    if (++g_ticks >= 480u / PI_BLOCK) { /* 100 Hz, as the pedal's main loop */
         g_ticks = 0u;
         pi_main_tick();
         own_tick();

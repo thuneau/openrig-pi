@@ -10,7 +10,8 @@
 extern "C" {
 #endif
 
-#define PI_BLOCK        48u
+#define PI_BLOCK        24u /* samples per block, half a millisecond: engine.mk builds the firmware for it */
+#define PI_BLOCK_US     500u
 #define PI_POOL_BYTES   (32u * 1024u * 1024u) /* stands in for the pedal's external RAM */
 #define PI_NAME_BYTES   20u
 

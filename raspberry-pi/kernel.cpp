@@ -99,11 +99,11 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.11.0"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.12.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
-static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
-static void Store (unsigned &x, unsigned n) { __atomic_store_n (&x,n,__ATOMIC_RELEASE); }
+
+#include "audio.h"
 
 // Only core 1 touches the engine. Core 0 (keyboard interrupt and network task) queues commands here.
 static unsigned commands[64], commandHead=0, commandTail=0;
@@ -167,34 +167,6 @@ static void Peak (unsigned &peak,s32 value)
 	if(a>Load(peak)) Store(peak,a);
 }
 
-// USB owns head/tail. Core 1 owns done. Publish complete frames with release
-// ordering. The 16-slot index wraps independently of the 32-bit frame clock.
-struct Audio
-{
-	struct Slot { s32 in[48],out[96]; } slots[16];
-	alignas(64) unsigned head=0,tail=0,rx=0,tx=0,inPeak=0,outPeak=0;
-	unsigned underruns=0,dropped=0,malformed=0,level=0;
-	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0,between=0;
-	unsigned write=0,read=0; // places in slots
-	bool primed=false;
-	// Core 0's side, from the USB interrupt or, without an interface, from the Silence task.
-	void In (s32 v)
-	{
-		if(head-tail>=768) {++dropped;return;}
-		slots[write/48].in[write%48]=v;
-		write=(write+1)%768;
-		Store(head,head+1);
-	}
-	void Wake () {asm volatile("dsb ishst\nsev" ::: "memory");}
-	void Out (s32 &left,s32 &right)
-	{
-		auto pair=&slots[read/48].out[2*(read%48)];
-		left=pair[0];right=pair[1];
-		read=(read+1)%768;
-		Store(tail,tail+1);
-	}
-	void Drain () {s32 l,r;while(Load(done)-tail>0) Out(l,r);primed=false;} // before a new start: no old sound, no extra delay
-};
 static Audio audio;
 // 1 or 2 cores for the captures. The numbers start again, to compare. Core 1 may add one old block.
 static void Cores (unsigned n)
@@ -220,14 +192,14 @@ public:
 		if(!ok) { for(;;) asm volatile("wfe"); }
 		for(;;)
 		{
-			while(Load(audio.head)-pos<48)
+			while(Load(audio.head)-pos<PI_BLOCK)
 			{
 				unsigned t=CTimer::GetClockTicks();
 				if(!pi_engine_idle()) {asm volatile("wfe");continue;} // preset changes finish between blocks
 				t=CTimer::GetClockTicks()-t;
 				if(t>Load(audio.between)) Store(audio.between,t);
 			}
-			auto &slot=audio.slots[seq++ & 15];
+			auto &slot=audio.slots[seq++%Audio::count];
 			unsigned start=CTimer::GetClockTicks();
 			for(unsigned t=commandTail;t!=Load(commandHead);)
 			{
@@ -237,13 +209,13 @@ public:
 			}
 			pi_engine_process(slot.in,slot.out);
 			unsigned dt=CTimer::GetClockTicks()-start;
-			pos+=48;
+			pos+=PI_BLOCK;
 			Store(audio.done,pos);
 			Store(audio.busy,Load(audio.busy)+dt);
 			Store(audio.blocks,Load(audio.blocks)+1);
 			if(dt>Load(audio.worst)) Store(audio.worst,dt);
-			if(dt>=1000) Store(audio.late,Load(audio.late)+1);
-			if(seq%20==0) Publish();
+			if(dt>=PI_BLOCK_US) Store(audio.late,Load(audio.late)+1);
+			if(seq%40==0) Publish();
 		}
 	}
 private:
@@ -298,13 +270,11 @@ unsigned Monitor::Give(void *p,unsigned count)
 {
 	const unsigned channels=GetHWTXChannels(),pairs=Load(Interface::pairs);
 	if(!channels || count%channels){++audio.malformed;return 0;}
-	const unsigned ready=Load(audio.done)-audio.tail;
-	if(!audio.primed && Load(audio.head)-audio.tail>=144 && ready>=96) audio.primed=true;
-	if(audio.primed && ready<count/channels){++audio.underruns;audio.primed=false;}
+	audio.Begin(count/channels);
 	for(unsigned i=0;i<count;i+=channels)
 	{
-		s32 left=0,right=0;
-		if(audio.primed) audio.Out(left,right);
+		s32 left,right;
+		audio.Next(left,right);
 		Peak(audio.outPeak,left);Peak(audio.outPeak,right);
 		for(unsigned c=0;c<channels;c++) Pcm::Put(p,i+c,txBytes,Pcm::Out(c,pairs,left,right));
 		++audio.tx;
@@ -324,12 +294,12 @@ public:
 			CScheduler::Get()->MsSleep(2);
 			const unsigned now=CTimer::GetClockTicks();
 			if(!on || now-last>50000) {last=now;continue;}
-			for(;now-last>=1000;last+=1000)
+			for(;now-last>=PI_BLOCK_US;last+=PI_BLOCK_US)
 			{
 				s32 l,r;
 				while(Load(audio.done)-audio.tail>0) audio.Out(l,r);
 				if(audio.head-audio.tail>240) continue;
-				for(unsigned i=0;i<48;i++) audio.In(0);
+				for(unsigned i=0;i<PI_BLOCK;i++) audio.In(0);
 				audio.Wake();
 			}
 		}
@@ -529,7 +499,7 @@ TShutdownMode CKernel::Run ()
 		unsigned po=__atomic_exchange_n(&audio.outPeak,0,__ATOMIC_RELAXED);
 		char in[25],out[25];Bar(in,pi);Bar(out,po);
 		unsigned blocks=Load(audio.blocks),time=Load(audio.busy),n=blocks-prevBlocks;
-		unsigned tenths=n?(time-prevTime)/n:0;
+		unsigned tenths=n?(time-prevTime)*(1000/PI_BLOCK_US)/n:0;
 		prevTime=time;prevBlocks=blocks;
 		const char *fx[]={"Gate","Comp","Drive","NAM","Cab","Chorus","Delay","Reverb"};
 		const char *keys="GCDAIMTR";
@@ -547,11 +517,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared));
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;
@@ -566,9 +536,9 @@ TShutdownMode CKernel::Run ()
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
 			" IN [%s] %s\033[K\nOUT [%s] %s\033[K\n"
-			"RX %u  TX %u  FIFO %u frames\033[K\n"
+			"RX %u  TX %u  FIFO %u of %u\033[K\n"
 			"Underruns %u  Dropped %u  Malformed %u\033[K\n"
-			"DSP %u.%u%%  Max %u us  >=1ms %u  Between %u us  Blocks %u   CPU %u MHz %u C%s\033[K\n"
+			"DSP %u.%u%%  Max %u of 500 us  Late %u  Between %u us  Blocks %u   CPU %u MHz %u C%s\033[K\n"
 			"%s%s\033[K\n"
 			"OpenRig app  %s  %s\033[K\n"
 			"Network: %s   WiFi: %s %s\033[K\n"
@@ -577,7 +547,7 @@ TShutdownMode CKernel::Run ()
 			Version,Remote::trial?"TRIAL":"BASE",!pi_par_wanted()?"1":shared?"1 and 2, sharing the captures":"1 and 2",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
-			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,
+			audio.rx,audio.tx,audio.level,audio.reserve,audio.underruns,audio.dropped,audio.malformed,
 			tenths/10,tenths%10,Load(audio.worst),Load(audio.late),Load(audio.between),blocks,mhz,celsius,hot?" SLOWED: HOT":"",
 			ip.GetLength()?"LAN monitor  http://":"LAN  ",ip.GetLength()?(const char*)ip:(online?"waiting for DHCP":"unavailable"),
 			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",

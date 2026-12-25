@@ -4,25 +4,26 @@ static TShutdownMode SelfTest (CLogger *log,CScheduler *scheduler)
 {
 	unsigned h=0,t=0,write=0,read=0,seed=1,fails=0;
 	float amp=0.f,phase=0.f;
-	auto play=[&](unsigned blocks,bool sound)->unsigned
+	auto play=[&](unsigned blocks,bool sound)->unsigned // of 1 ms
 	{
 		unsigned peak=0;
+		blocks*=48/PI_BLOCK;
 		for(unsigned b=0;b<blocks;b++)
 		{
-			for(unsigned i=0;i<48;i++,h++)
+			for(unsigned i=0;i<PI_BLOCK;i++,h++)
 			{
 				if(h%12000==0) amp=0.3f;
 				amp*=0.9998f;phase+=0.02f;if(phase>1.f)phase-=2.f;
-				audio.slots[write/48].in[write%48]=sound?(s32)(phase*amp*8388607.f):0;
+				audio.slots[write/PI_BLOCK].in[write%PI_BLOCK]=sound?(s32)(phase*amp*8388607.f):0;
 				write=(write+1)%768;
 			}
 			Store(audio.head,h);
 			asm volatile("dsb ishst\nsev" ::: "memory");
 			unsigned spins=0;
-			while(Load(audio.done)-t<48) if(++spins>400000000u) {log->Write("selftest",LogError,"DSP core stopped");return ~0u;}
-			for(unsigned i=0;i<48;i++,t++)
+			while(Load(audio.done)-t<PI_BLOCK) if(++spins>400000000u) {log->Write("selftest",LogError,"DSP core stopped");return ~0u;}
+			for(unsigned i=0;i<PI_BLOCK;i++,t++)
 			{
-				for(unsigned c=0;c<2;c++) Peak(peak,audio.slots[read/48].out[2*(read%48)+c]);
+				for(unsigned c=0;c<2;c++) Peak(peak,audio.slots[read/PI_BLOCK].out[2*(read%PI_BLOCK)+c]);
 				read=(read+1)%768;
 			}
 			Store(audio.tail,t);
@@ -55,8 +56,8 @@ static TShutdownMode SelfTest (CLogger *log,CScheduler *scheduler)
 		pi_par_want(!(n&1));play(2,true);
 		unsigned j=pi_par_jobs(),t=CTimer::GetClockTicks(),peak=play(500,true);
 		t=CTimer::GetClockTicks()-t;j=pi_par_jobs()-j;
-		log->Write("selftest",LogNotice,"two captures, %u cores: %u of 500 shared, peak %u, %u us per block",n&1?1u:2u,j,peak,t/500);
-		check(peak!=~0u && peak>10000 && (n&1?j==0:j>=499),"shared captures");
+		log->Write("selftest",LogNotice,"two captures, %u cores: %u of 1000 shared, peak %u, %u us per ms",n&1?1u:2u,j,peak,t/500);
+		check(peak!=~0u && peak>10000 && (n&1?j==0:j>=998),"shared captures");
 	}
 	pi_par_want(1);
 	Post(PI_CMD_LEVEL,8);Post(PI_CMD_BYPASS,1);play(100,false);
@@ -157,14 +158,14 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 	bool was=false;
 	for(unsigned n=0;;n++)
 	{
-		for(unsigned i=0;i<48;i++,h++)
+		for(unsigned i=0;i<PI_BLOCK;i++,h++)
 		{
-			audio.slots[write/48].in[write%48]=((h/109)&1)?1000000:-1000000;
+			audio.slots[write/PI_BLOCK].in[write%PI_BLOCK]=((h/109)&1)?1000000:-1000000;
 			write=(write+1)%768;
 		}
 		Store(audio.head,h);
 		asm volatile("dsb ishst\nsev" ::: "memory");
-		while(h-Load(audio.done)>=48) scheduler->Yield();
+		while(h-Load(audio.done)>=PI_BLOCK) scheduler->Yield();
 		scheduler->Yield();
 		static char shown[7]="";
 		if(strcmp(shown,Remote::Code())) {strcpy(shown,Remote::Code());log->Write("nettest",LogNotice,"code [%s]",shown);}

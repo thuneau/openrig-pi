@@ -16,9 +16,9 @@ static uint32_t rnd(uint32_t n) { rng = rng * 1664525u + 1013904223u; return (rn
 static FILE *f;
 static float ph, amp;
 static void run(int blocks) {
-    int32_t in[48], out[96];
+    int32_t in[PI_BLOCK], out[2 * PI_BLOCK];
     for (int b = 0; b < blocks; b++) {
-        for (int i = 0; i < 48; i++) {
+        for (int i = 0; i < (int)PI_BLOCK; i++) {
             static int t;
             if (t++ % 9000 == 0) amp = 0.4f;
             amp *= 0.9997f; ph += 0.011f; if (ph > 1.f) ph -= 2.f;
@@ -26,7 +26,7 @@ static void run(int blocks) {
         }
         pi_engine_process(in, out);
         for (int k = 0; k < 4 && pi_engine_idle(); k++) {}
-        fwrite(out, 4, 96, f);
+        fwrite(out, 4, 2 * PI_BLOCK, f);
     }
 }
 static int shared(const char *what, int blocks) { /* how much of it went to the other core */

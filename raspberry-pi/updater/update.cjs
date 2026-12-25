@@ -12,7 +12,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const ask = async q => (await rl.question(q)).trim()
 const online = s => s.net === 'wifi' ? ', on WiFi' : s.net === 'cable' ? ', on the cable' : ''
 const say = s => `v${s.version} ${s.trial ? 'TRIAL' : 'installed'}${online(s)}, DSP ${(s.load / 10).toFixed(1)}%, max ${s.max} us, ` +
-  `>=1ms ${s.late}, ${s.between === undefined ? '' : `between ${s.between} us, `}underruns ${s.underruns}, dropped ${s.dropped}, ${s.mhz ?? '?'} MHz, ${s.celsius ?? '?'} C${s.store ? `, presets: ${s.store}` : ''}`
+  `late ${s.late}, ${s.between === undefined ? '' : `between ${s.between} us, `}underruns ${s.underruns}, dropped ${s.dropped}, ${s.mhz ?? '?'} MHz, ${s.celsius ?? '?'} C${s.store ? `, presets: ${s.store}` : ''}`
 const newer = (s, v) => { const [a, b] = [s.version, v].map(x => x.split('.').map(Number)); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true }
 const log = t => fs.appendFileSync(reportFile, `${new Date().toISOString()} ${t}\n`)
 const save = (what, s) => log(`${what}: ${say(s)}\n  ${JSON.stringify(s)}`)

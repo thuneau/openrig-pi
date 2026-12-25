@@ -7,7 +7,7 @@ out=${TMPDIR:-/tmp}/openrig-pi-engine-test; mkdir -p "$out"; p=${PREFIX64:-aarch
 printf 'all: $(ENGINE_OUT)/librigengine.a\ninclude $(ENGINE)/engine.mk\n' > "$out/Makefile"
 make -s -j"$(nproc)" -B -f "$out/Makefile" ENGINE="$eng" ENGINE_CC="${p}gcc" ENGINE_AR="${p}ar" ENGINE_OUT="$out/o" \
     ENGINE_EXTRA=-DPI_USER_TEST CAPTURE="${1:-}" all >/dev/null
-inc="-I$eng/include -I$eng -I$eng/../../tonex-one/nam-a2/fw -DOPENRIG_PI=1 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 -DNAM_A2FULL_MAX_BUFFER_SIZE=48"
+inc="-I$eng/include -I$eng -I$eng/../../tonex-one/nam-a2/fw -DOPENRIG_PI=1 -DDSP_BLOCK_SIZE=24 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 -DNAM_A2FULL_MAX_BUFFER_SIZE=48"
 "${p}gcc" -O2 -static -no-pie $inc -o "$out/engine_test" "$dir/engine_test.c" "$out/o/librigengine.a" -lm
 ref=$eng/deps/tone3000-embedded/reference
 "${p}gcc" -O2 -static -no-pie $inc "-DA2_REF=\"$ref/a2_reference.h\"" -o "$out/nam_test" "$dir/nam_test.c" "$ref/a2_reference.c" "$out/o/librigengine.a" -lm
@@ -18,4 +18,5 @@ cmp "$out/par0.raw" "$out/par1.raw" && echo "par_test: two cores give the same s
 ${HOSTCC:-gcc} -O2 -I"$eng" -I"$eng/../../tonex-one/nam-a2/fw" -o "$out/store_test" "$dir/store_test.c" "$eng/pi_store.c" && "$out/store_test"
 sed -n '/^+++ b\/include\/circle\/usb\/usbaudioselect.h/,/^diff/p' "$eng/../usb/circle.patch" | sed -n 's/^+\([^+]\|$\)/\1/p' > "$out/usbaudioselect.h"
 ${HOSTCXX:-g++} -O1 -g -fsanitize=address,undefined -I"$out" -o "$out/usb_test" "$dir/usb_test.cpp" && "$out/usb_test"
+${HOSTCXX:-g++} -O1 -g -fsanitize=address,undefined -o "$out/audio_test" "$dir/audio_test.cpp" && "$out/audio_test"
 exec qemu-aarch64 -cpu cortex-a72 "$out/engine_test"

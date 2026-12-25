@@ -49,6 +49,7 @@ static int wr(int f, uint32_t at, const void *d, uint32_t n) { return pwrite(g_f
 static int sy(int f) { return fsync(g_fd[f]) == 0; }
 static void *card(void *a) { (void)a; uint32_t n = 0; for (;;) { int r = pi_store_step(); if (pi_store_saves() != n) { n = pi_store_saves(); printf("card: state %u saved\n", n); fflush(stdout); } usleep(r > 0 ? 200 : 20000); } return 0; }
 
+#define MS (48 / (int)PI_BLOCK) /* blocks per millisecond */
 int main(int argc, char **argv) {
 #ifdef __x86_64__
     __builtin_ia32_ldmxcsr(0x9FC0); /* tiny numbers count as zero, as on the Pi */
@@ -68,11 +69,12 @@ int main(int argc, char **argv) {
     pthread_t t; pthread_create(&t, 0, net, 0);
     const long slow = getenv("PI_HOST_SLOWMO") ? atol(getenv("PI_HOST_SLOWMO")) : 1; /* for builds with checks in them */
     puts("ready"); fflush(stdout);
-    int32_t in[48], out[96]; float line[300] = { 0 }; int p = 0; unsigned r = 1; long f = 0;
+    int32_t in[PI_BLOCK], out[2 * PI_BLOCK]; float line[300] = { 0 }; int p = 0; unsigned r = 1; long f = 0;
     struct timespec a; clock_gettime(CLOCK_MONOTONIC, &a);
     pi_status_t last = { .slot = 999 };
-    for (long b = 0; b < (long)(secs * 1000); b++) {
-        for (int i = 0; i < 48; i++, f++) {
+    for (long b = 0; b < (long)(secs * 1000) * MS; b++) {
+        const long ms = b / MS;
+        for (int i = 0; i < (int)PI_BLOCK; i++, f++) {
             if (f % 48000 == 0) for (int k = 0; k < 300; k++) { r = r * 1664525u + 1013904223u; line[k] = 0.2f * (float)(int)r / 2147483648.f; }
             int q = (p + 1) % 300; in[i] = (int32_t)(line[p] * 8388607.f); line[p] = 0.499f * (line[p] + line[q]); p = q;
         }
@@ -80,21 +82,21 @@ int main(int argc, char **argv) {
         pi_engine_process(in, out);
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &v);
         static double cost, peak; cost += (double)(v.tv_sec - u.tv_sec) * 1e6 + (double)(v.tv_nsec - u.tv_nsec) / 1e3;
-        for (int i = 0; i < 96; i++) if (fabs(out[i] / 8388608.0) > peak) peak = fabs(out[i] / 8388608.0);
-        if (b % 2000 == 1999) { printf("t=%ld DSP %.1f%% output peak %.3f\n", b, cost / 20000.0, peak); fflush(stdout); cost = peak = 0; }
+        for (int i = 0; i < 2 * (int)PI_BLOCK; i++) if (fabs(out[i] / 8388608.0) > peak) peak = fabs(out[i] / 8388608.0);
+        if (b % (2000 * MS) == 2000 * MS - 1) { printf("t=%ld DSP %.1f%% output peak %.3f\n", ms, cost / 20000.0, peak); fflush(stdout); cost = peak = 0; }
         for (;;) {
             struct timespec n; clock_gettime(CLOCK_MONOTONIC, &n);
-            if ((n.tv_sec - a.tv_sec) * 1000 + (n.tv_nsec - a.tv_nsec) / 1000000 > b * slow) break;
+            if ((n.tv_sec - a.tv_sec) * 1000 + (n.tv_nsec - a.tv_nsec) / 1000000 > ms * slow) break;
             struct timespec x, y; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &x);
             int did = pi_engine_idle();
             clock_gettime(CLOCK_THREAD_CPUTIME_ID, &y);
             long us = (y.tv_sec - x.tv_sec) * 1000000 + (y.tv_nsec - x.tv_nsec) / 1000;
-            if (us > (long)PI_HOST_SLOW) { printf("t=%ld one idle slice took %ld us\n", b, us); fflush(stdout); } /* audio waits for it */
+            if (us > (long)PI_HOST_SLOW) { printf("t=%ld one idle slice took %ld us\n", ms, us); fflush(stdout); } /* audio waits for it */
             if (!did) usleep(100);
         }
         pi_status_t s; pi_engine_status(&s);
         if (s.slot != last.slot || s.nam_ready != last.nam_ready || strcmp(s.name, last.name) || (s.control & 0x4FFu) != (last.control & 0x4FFu)) {
-            printf("t=%ld slot %u \"%s\" nam %u control %05x\n", b, s.slot, s.name, s.nam_ready, s.control); fflush(stdout); last = s;
+            printf("t=%ld slot %u \"%s\" nam %u control %05x\n", ms, s.slot, s.name, s.nam_ready, s.control); fflush(stdout); last = s;
         }
     }
     return 0;

@@ -75,8 +75,8 @@ pub struct PiMenu {
     audio_error: Option<String>,
     audio_asked: Option<Instant>,
     audio_rx: Option<Receiver<Msg>>,
-    /// Input and outputs just chosen, until the Pi has them.
-    chosen: Option<(u32, u32)>,
+    /// Input, outputs and reserve just chosen, until the Pi has them.
+    chosen: Option<(u32, u32, u32)>,
     sending: bool,
     levels: Vec<f32>,
 }
@@ -283,7 +283,7 @@ impl PiMenu {
         let (host, ctx) = (self.host.clone(), ctx.clone());
         std::thread::spawn(move || {
             let set = match choice {
-                Some(((input, pairs), id)) => owner_key().and_then(|k| admin::set_audio(&host, &k, &id, input, pairs)),
+                Some(((input, pairs, reserve), id)) => owner_key().and_then(|k| admin::set_audio(&host, &k, &id, input, pairs, reserve)),
                 None => Ok(()),
             };
             let _ = tx.send(Msg::Audio(set.and_then(|()| admin::audio(&host))));
@@ -303,8 +303,8 @@ impl PiMenu {
         match a.state.as_str() {
             "playing" => {
                 ui.label(format!("{} · {} in, {} out, {} bit, 48 kHz", a.name, a.ins, a.outs, a.inbits));
-                let (mut input, mut pairs) = self.chosen.unwrap_or((a.input, a.pairs));
-                let before = (input, pairs);
+                let (mut input, mut pairs, mut reserve) = self.chosen.unwrap_or((a.input, a.pairs, a.reserve));
+                let before = (input, pairs, reserve);
                 let jacks = JACKS.iter().find(|j| j.0 == a.id);
                 ui.add_enabled_ui(self.paired == Some(true), |ui| {
                     ui.label("Guitar input");
@@ -342,9 +342,31 @@ impl PiMenu {
                     if let Some(j) = jacks {
                         ui.label(RichText::new(j.2).size(11.0).color(theme::MUTED));
                     }
+                    if a.reserve > 0 {
+                        ui.horizontal(|ui| {
+                            ui.label("Latency");
+                            for (n, name) in [(144, "144 samples"), (96, "96"), (64, "64")] {
+                                let fits = n == 144 || a.slow == 0;
+                                if ui.add_enabled(fits, egui::SelectableLabel::new(reserve == n, name)).clicked() {
+                                    reserve = n;
+                                }
+                            }
+                        });
+                        // Two packets on their way out and one in, of 6 samples each (48 on slow USB).
+                        let whole = reserve + if a.slow == 0 { 18 } else { 144 };
+                        let about = format!("About {:.1} ms inside the Pi, plus the interface's own converters. ", whole as f32 / 48.0);
+                        let hint = if a.slow != 0 {
+                            "This interface's USB is too slow for less."
+                        } else if reserve == 144 {
+                            "144 is the safe choice."
+                        } else {
+                            "If dropouts count up, go back one step."
+                        };
+                        ui.label(RichText::new(about + hint).size(11.0).color(theme::MUTED));
+                    }
                 });
-                if (input, pairs) != before {
-                    self.chosen = Some((input, pairs));
+                if (input, pairs, reserve) != before {
+                    self.chosen = Some((input, pairs, reserve));
                 }
             }
             "driver-mode" => {
@@ -430,7 +452,7 @@ impl PiMenu {
         self.ask_audio(ctx);
         egui::Window::new("Raspberry Pi").open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
             let room = (ctx.screen_rect().height() - 130.0).max(200.0);
-            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(room).min_scrolled_height(room).show(ui, |ui| {
             ui.set_max_width(440.0);
             self.status_section(ui);
             if self.busy() {
@@ -546,7 +568,7 @@ impl PiMenu {
             ui.label(RichText::new(faults.to_string()).color(if faults > 0 { theme::ERR } else { theme::OK }));
             ui.end_row();
             ui.label("Slowest block");
-            ui.label(format!("{} us of 1000", s.max));
+            ui.label(format!("{} us of {}", s.max, if s.block > 0 { s.block } else { 1000 }));
             ui.label("Between blocks");
             ui.label(format!("{} us", s.between));
             ui.end_row();
