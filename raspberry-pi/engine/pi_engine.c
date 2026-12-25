@@ -2,6 +2,7 @@
 #include "pi_platform.h"
 #include "pi_nam_full.h"
 #include "pi_link.h"
+#include "pi_par.h"
 #include "pi_store.h"
 #include "qspi_ro.h"
 #include "param_sysex.h"
@@ -22,7 +23,7 @@ static uint32_t g_level = 8u; /* of 16; 8 = quarter level, the safe start v0.1 t
 static uint32_t g_ticks;
 
 /* Denormals to zero and default NaN, as the pedal sets its FPU. Per core: call on the DSP core. */
-static void fpu_setup(void) {
+void pi_fpu_setup(void) {
 #if defined(__aarch64__)
     uint64_t c;
     __asm__ volatile("mrs %0, fpcr" : "=r"(c));
@@ -78,7 +79,7 @@ static void own_tick(void) { /* 100 Hz */
 }
 
 int pi_engine_init(void *pool, size_t bytes) {
-    fpu_setup();
+    pi_fpu_setup();
     memset(pool, 0, bytes);
     size_t full = (pi_full_bytes() + 63u) & ~(size_t)63u;
     pi_full_init(pool);
@@ -150,6 +151,15 @@ void pi_engine_command(unsigned op, unsigned v) {
         if (st->bypass) pi_main_param(PARAM_BYPASS, 0u); /* choosing a preset plays it */
     }
     else if (op == PI_CMD_STEP) pi_main_step(v != 0u);
+    else if (op == PI_CMD_DUAL) {
+        static float w[PI_LITE_WEIGHTS];
+        memcpy(w, preset_store_cap(preset_store_slot(0)->base.nam1_cap_idx)->weights, sizeof w);
+        (void)dsp_load_raw_weights_unit(0, 1, w, PI_LITE_WEIGHTS, "twice");
+        (void)dsp_select_slot(0);
+        st->bypass = 0u;
+        dsp_set_fx_enable(FX_NAM1, 1u);
+        dsp_set_fx_enable(FX_NAM2, 1u);
+    }
     else if (op == PI_CMD_LEVEL && v <= 16u) g_level = v;
     else if (op == PI_CMD_MIX && v <= 127u) { dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v); pi_main_blocks_changed(); }
     else if (op == PI_CMD_BYPASS && v <= 1u) pi_main_param(PARAM_BYPASS, v ? 127u : 0u);

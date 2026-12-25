@@ -33,9 +33,17 @@ static void Name(char *to,const char *vendor,const char *product)
 	// Many products repeat the maker's name.
 	if(*vendor && strncmp(vendor,product,strlen(vendor))) {s=vendor;s.Append(" ");}
 	s.Append(product);
+	// RME adds the serial number: "Babyface Pro (12345678)".
 	const char *from=s;
+	unsigned end=strlen(from);
+	if(end && from[end-1]==')')
+	{
+		unsigned k=end-1;
+		while(k && from[k-1]>='0' && from[k-1]<='9') k--;
+		if(k>=2 && k<end-1 && from[k-1]=='(' && from[k-2]==' ') end=k-2;
+	}
 	unsigned i=0;
-	for(;from[i] && i<47;i++) to[i]=(from[i]<' ' || from[i]>126 || from[i]=='"' || from[i]=='\\' || from[i]=='%')?'?':from[i];
+	for(;i<end && i<47;i++) to[i]=(from[i]<' ' || from[i]>126 || from[i]=='"' || from[i]=='\\' || from[i]=='%')?'?':from[i];
 	to[i]=0;
 }
 static Choice *Find(u16 v,u16 p)

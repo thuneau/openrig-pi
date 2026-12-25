@@ -18,7 +18,8 @@ extern "C" {
 enum {
     PI_CMD_PRESET = 0, PI_CMD_LEVEL = 1, PI_CMD_MIX = 2, PI_CMD_BYPASS = 3,
     PI_CMD_GATE = 4, PI_CMD_COMP, PI_CMD_DRIVE, PI_CMD_AMP, PI_CMD_CAB, PI_CMD_CHORUS,
-    PI_CMD_DELAY, PI_CMD_REVERB, PI_CMD_STEP /* keyboard only */
+    PI_CMD_DELAY, PI_CMD_REVERB, PI_CMD_STEP, /* keyboard only */
+    PI_CMD_DUAL /* self-test only: preset 1 with its capture twice */
 };
 
 typedef struct {
@@ -35,6 +36,12 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]); 
 int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */
 void pi_engine_command(unsigned op, unsigned value);
 void pi_engine_status(pi_status_t *out);
+
+/* A second core plays one of two captures (pi_par.h). */
+void     pi_par_worker(void); /* that core's work, never returns */
+void     pi_par_want(int on);
+int      pi_par_wanted(void);
+uint32_t pi_par_jobs(void);
 
 #ifdef __cplusplus
 }

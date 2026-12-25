@@ -17,6 +17,7 @@ const RESTART: u8 = 19;
 const PAIR: u8 = 20;
 const HELLO: u8 = 21;
 const AUDIO: u8 = 22;
+const CORES: u8 = 23;
 /// In every Pi 4 image.
 const IMAGE_MARK: &[u8] = b"OpenRigPi4:image:v1";
 /// What the Pi takes in one upload.
@@ -44,6 +45,9 @@ pub struct PiStatus {
     pub wifi: String,
     pub wifiname: String,
     pub store: String,
+    /// Cores for the captures, 1 or 2 (0 = before v0.11.0), and whether both had work just now.
+    pub cores: u8,
+    pub shared: u8,
 }
 
 impl PiStatus {
@@ -174,6 +178,11 @@ pub fn audio(host: &str) -> Res<PiAudio> {
 /// Which input is the guitar and which outputs play. The Pi remembers it for this interface.
 pub fn set_audio(host: &str, key: &OwnerKey, id: &str, input: u32, pairs: u32) -> Res<()> {
     command(host, key, AUDIO, format!("{id} {input} {pairs}").as_bytes(), QUICK, &|_| {}).map_err(|e| plain(e, "this input and output"))
+}
+
+/// One or two cores for the captures. Also starts the Pi's numbers again.
+pub fn set_cores(host: &str, key: &OwnerKey, cores: u8) -> Res<()> {
+    command(host, key, CORES, &[cores], QUICK, &|_| {}).map_err(|e| plain(e, "this number of cores"))
 }
 
 /// What the interface says about itself, for finding out why one doesn't work.
@@ -363,6 +372,11 @@ mod tests {
         }
         assert!(set_audio(&host, &other, &a.id, 1, 1).is_err());
         assert_eq!(audio(&host).unwrap().input, 3);
+        set_cores(&host, &key, 1).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(status(&host).unwrap().cores, 1);
+        set_cores(&host, &key, 2).unwrap();
+        assert!(set_cores(&host, &key, 3).is_err());
         assert!(usb_details(&host).unwrap().starts_with("2a39:3fb0 \"RME Babyface Pro\""));
         if let Ok(f) = std::env::var("OPENRIG_PI_IMAGE") {
             let img = std::fs::read(f).unwrap();

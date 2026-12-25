@@ -428,7 +428,9 @@ impl PiMenu {
         }
         ctx.request_repaint_after(Duration::from_millis(100));
         self.ask_audio(ctx);
-        egui::Window::new("Raspberry Pi").open(&mut open).collapsible(false).resizable(false).vscroll(true).default_width(440.0).default_height(700.0).show(ctx, |ui| {
+        egui::Window::new("Raspberry Pi").open(&mut open).collapsible(false).resizable(false).default_width(440.0).show(ctx, |ui| {
+            let room = (ctx.screen_rect().height() - 130.0).max(200.0);
+            egui::ScrollArea::vertical().max_height(room).show(ui, |ui| {
             ui.set_max_width(440.0);
             self.status_section(ui);
             if self.busy() {
@@ -471,6 +473,9 @@ impl PiMenu {
                 ui.label("WiFi, updates and restart from here need v0.9.0 or later on the Pi.");
                 return;
             }
+            if status.cores > 0 {
+                self.cores_section(ctx, ui, &status);
+            }
             if status.at_least((0, 10, 0)) {
                 ui.separator();
                 self.audio_section(ctx, ui);
@@ -491,8 +496,35 @@ impl PiMenu {
                     ui.label(RichText::new("Asking the Pi...").color(theme::MUTED));
                 }
             }
+            });
         });
         OPEN.store(open, Ordering::Relaxed);
+    }
+
+    fn cores_section(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, s: &PiStatus) {
+        ui.add_enabled_ui(self.paired == Some(true), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Cores for captures");
+                let mut want = None;
+                for (n, name) in [(1, "One"), (2, "Two")] {
+                    if ui.selectable_label(s.cores == n, name).clicked() {
+                        want = Some(n);
+                    }
+                }
+                if ui.small_button("Restart numbers").on_hover_text("Measure the slowest block again from now").clicked() {
+                    want = Some(s.cores);
+                }
+                if let Some(n) = want {
+                    self.start(ctx, "Setting...", move |host, _| admin::set_cores(host, &owner_key()?, n).map(|()| "Done. The numbers start again.".into()));
+                }
+            });
+        });
+        let now = match (s.cores, s.shared) {
+            (2, 1) => "This preset uses both: each plays part of the captures.",
+            (2, _) => "This preset has no second capture to share.",
+            _ => "Everything plays on one core.",
+        };
+        ui.label(RichText::new(now).size(11.0).color(theme::MUTED));
     }
 
     fn status_section(&mut self, ui: &mut egui::Ui) {

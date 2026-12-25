@@ -33,6 +33,9 @@
 #include "nam_loader.h"
 #include "spectrum.h"
 #include "../deps/tone3000-embedded/namb/namb_reader.h"
+#ifdef OPENRIG_PI
+#include "pi_par.h"
+#endif
 #include <stddef.h>
 
 extern void *memcpy(void *dst, const void *src, size_t n);
@@ -3709,6 +3712,37 @@ void dsp_init(void) {
     }
 }
 
+#ifdef OPENRIG_PI /* shared captures: a second core plays one of two, within the same block */
+#define PAR_STEP 16 /* the engines' own step */
+static struct {
+    float    in[DSP_BLOCK_SIZE] __attribute__((aligned(64)));
+    float    out[DSP_BLOCK_SIZE] __attribute__((aligned(64)));
+    uint32_t ready __attribute__((aligned(64))); /* samples of in[] so far */
+    int      unit;
+    uint8_t  given;                              /* its block still has to take out[] */
+} g_par;
+
+static void par_job(void *p) {
+    (void)p;
+    for (uint32_t i = 0; i < DSP_BLOCK_SIZE; i += PAR_STEP) {
+        pi_par_until(&g_par.ready, i + PAR_STEP);
+        const float *in[1] = { g_par.in + i };
+        float *out[1] = { g_par.out + i };
+        nam_a2lite_process(&g_inst[g_par.unit], in, out, PAR_STEP);
+    }
+}
+static void par_input(int from, int n, int nam_idx, const float *l, const float *r, const fx_block_t *b) {
+    float in_g = input_gain_curve((float)b->p[0] * (1.0f / 127.0f)) * g_nam_in_cal[nam_idx & 1];
+    for (int i = from; i < from + n; i++) g_par.in[i] = 0.5f * (l[i] + r[i]) * in_g;
+}
+static void par_begin(int unit) {
+    g_par.unit = unit;
+    g_par.ready = 0u;
+    g_par.given = 1u;
+    pi_par_start(par_job, 0);
+}
+#endif
+
 static void run_nam_block(int unit, int nam_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b) {
     float in_g  = input_gain_curve((float)b->p[0] * (1.0f / 127.0f)) * g_nam_in_cal[nam_idx & 1];
     float out_g = ((float)b->p[1] * (2.0f / 127.0f)) * g_nam_out_cal[nam_idx & 1];
@@ -3721,6 +3755,13 @@ static void run_nam_block(int unit, int nam_idx, float l[DSP_BLOCK_SIZE], float 
     }
     const float *in_ptrs[1] = { g_nam_in };
     float *out_ptrs[1] = { g_nam_out };
+#ifdef OPENRIG_PI
+    if (g_par.given && g_par.unit == unit) { /* the other core has this one */
+        pi_par_wait();
+        g_par.given = 0u;
+        memcpy(g_nam_out, g_par.out, sizeof(g_nam_out));
+    } else
+#endif
     nam_a2lite_process(&g_inst[unit], in_ptrs, out_ptrs, DSP_BLOCK_SIZE);
     nam_dcb_run(&g_nam_dcb[unit & 1], g_nam_out, DSP_BLOCK_SIZE);
 
@@ -4152,6 +4193,98 @@ static __attribute__((noinline)) void run_single_block(uint8_t blk, float bl[DSP
     }
 }
 
+#ifdef OPENRIG_PI
+/* The engine this block plays its capture on, or -1 when it isn't simply a capture playing: an amp
+ * model, off, fading, or moved by the envelope trigger. */
+static int par_unit(uint8_t blk, const fx_block_t *fb, uint8_t nam1_ok, uint8_t nam2_ok) {
+    if (blk != FX_NAM1 && blk != FX_NAM2) return -1;
+    if (!fb->enabled || fb->model >= 1u) return -1;
+    if (g_et_out.enabled && g_et_cfg && blk == g_et_cfg->target_blk) return -1;
+#ifdef FX_CLICKLESS_BLOCKS
+    if (g_blk_on[blk] != 1.0f || g_blk_prime[blk] || g_blk_cfg[blk].model != fb->model) return -1;
+#endif
+    uint8_t eng = blk == FX_NAM1 ? g_nam1_eng : g_nam2_eng;
+    if (!(blk == FX_NAM1 ? nam1_ok : nam2_ok) || !nam_engine_playable(eng)) return -1;
+    return (int)eng;
+}
+
+/* Would the serial chain skip it? The same question as in process_48_frames(). */
+static int par_skipped(uint8_t blk, const fx_block_t *fb) {
+    if (fb->enabled || blk == g_spec_block || g_blk_vol_slew[blk] != 1.0f) return 0;
+    if (g_et_out.enabled && g_et_cfg && blk == g_et_cfg->target_blk) return 0;
+#ifdef FX_CLICKLESS_BLOCKS
+    if (g_blk_on[blk] != 0.0f || g_blk_cfg[blk].model != fb->model) return 0;
+#endif
+    uint8_t cat = fx_effective_cat(blk, fb->model);
+    return cat != FXCAT_DELAY && cat != FXCAT_REVERB && cat != FXCAT_FEEDBACK && !(cat == FXCAT_PITCH && fx_sub_model(fb->model) == 7u);
+}
+
+/* Two captures in a row: this one is played here in steps, the next on the other core one step
+ * behind. Does what run_single_block() does for this one. Returns 0 when it doesn't apply. */
+static int par_run_pair(const uint8_t *seq, int n, int at, float bl[DSP_BLOCK_SIZE], float br[DSP_BLOCK_SIZE],
+                        const fx_block_t *fx, uint8_t nam1_ok, uint8_t nam2_ok) {
+    if (!pi_par_on() || g_par.given) return 0;
+    uint8_t blk = seq[at];
+    const fx_block_t *fb = &fx[blk];
+    int unit = par_unit(blk, fb, nam1_ok, nam2_ok);
+    if (unit < 0 || blk == g_spec_block) return 0;
+    int k = at + 1;
+    while (k < n && par_skipped(seq[k], &fx[seq[k]])) k++;
+    if (k == n) return 0;
+    int next = par_unit(seq[k], &fx[seq[k]], nam1_ok, nam2_ok);
+    if (next < 0 || next == unit) return 0;
+    if ((fb->p[3] & 0x7Fu) || g_nam_dly_slew[unit & 1] > 0.05f) return 0; /* align delay: in one piece */
+
+    int idx = blk == FX_NAM1 ? 0 : 1;
+    float in_g  = input_gain_curve((float)fb->p[0] * (1.0f / 127.0f)) * g_nam_in_cal[idx];
+    float out_g = ((float)fb->p[1] * (2.0f / 127.0f)) * g_nam_out_cal[idx];
+    float mix   = (float)fb->p[2] * (1.0f / 127.0f);
+    float dry_m = 1.0f - mix;
+    uint8_t vcc = g_dsp.fx_out_vol[blk] & 0x7Fu;
+    float tgt = (vcc != 0u && vcc != 64u) ? fx_curve_out_vol(vcc) : 1.0f;
+    float g = g_blk_vol_slew[blk], pk = g_meter_blk_hold[blk];
+    int vol = tgt != 1.0f || g != 1.0f;
+    float *dbuf = g_nam_dly[unit & 1];
+    uint32_t wr = g_nam_dly_wr[unit & 1];
+
+    par_begin(next);
+    for (int from = 0; from < DSP_BLOCK_SIZE; from += PAR_STEP) {
+        const int to = from + PAR_STEP;
+        for (int i = from; i < to; i++) g_nam_in[i] = 0.5f * (bl[i] + br[i]) * in_g;
+        const float *in[1] = { g_nam_in + from };
+        float *out[1] = { g_nam_out + from };
+        nam_a2lite_process(&g_inst[unit], in, out, PAR_STEP);
+        nam_dcb_run(&g_nam_dcb[unit & 1], g_nam_out + from, PAR_STEP);
+        for (int i = from; i < to; i++) {
+            float w = g_nam_out[i] * out_g * mix;
+            if (dbuf) dbuf[wr++ & NAM_ALIGN_BUF_MASK] = g_nam_out[i];
+            bl[i] = bl[i] * dry_m + w;
+            br[i] = br[i] * dry_m + w;
+            if (vol) {
+                g += 0.06f * (tgt - g);
+                bl[i] *= g;
+                br[i] *= g;
+            }
+            float al = __builtin_fabsf(bl[i]), ar = __builtin_fabsf(br[i]);
+            if (al > pk) pk = al;
+            if (ar > pk) pk = ar;
+        }
+        par_input(from, PAR_STEP, seq[k] == FX_NAM1 ? 0 : 1, bl, br, &fx[seq[k]]);
+        pi_par_raise(&g_par.ready, (uint32_t)to);
+    }
+    if (dbuf) { g_nam_dly_wr[unit & 1] = wr; g_nam_dly_slew[unit & 1] = 0.0f; }
+    if (vol) {
+        if (tgt == 1.0f && g > 0.999f && g < 1.001f) g = 1.0f;
+        g_blk_vol_slew[blk] = g;
+    }
+    g_meter_blk_hold[blk] = pk;
+#ifdef FX_CLICKLESS_BLOCKS
+    g_blk_cfg[blk] = *fb;
+#endif
+    return 1;
+}
+#endif
+
 /* Output modes (v1.3.51, out_route.h): cached targets so steady-state blocks avoid SDRAM calls. */
 static uint32_t g_ow_key = 0xFFFFFFFFu;
 static float    g_ow_cache[6];
@@ -4344,6 +4477,9 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
                         continue;
                     }
                 }
+#ifdef OPENRIG_PI
+                if (par_run_pair(ord_arr, FX_NUM_BLOCKS, step, g_buf_l, g_buf_r, fx_arr, nam1_ok, nam2_ok)) continue;
+#endif
                 run_single_block(blk, g_buf_l, g_buf_r, fb, nam1_ok, nam2_ok,
                                  pre_env, &pre_faded, ran_masks);
             }
@@ -4393,7 +4529,43 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
             /* Each path gets the pre-trails stage exactly once: at its own first Delay/Reverb, or at
              * the end of the path when only the other path has one. */
             int pf_split = pre_faded;
+            int pf_b = pf_split;
 
+#ifdef OPENRIG_PI
+            /* The paths don't touch each other: the first capture of one goes to the other core while
+             * this one runs the other path. Everything else stays here, so no effect has to share. */
+            uint8_t lane[2][FX_NUM_BLOCKS];
+            int len[2] = { 0, 0 }, cut[2] = { -1, -1 }, busy[2] = { 0, 0 };
+            for (int k = 0; k < 2; k++) {
+                append_lane(lane[k], &len[k], ord_arr, lane_arr, k ? LANE_B : LANE_A);
+                for (int i = 0; i < len[k]; i++) {
+                    uint8_t blk = lane[k][i];
+                    if (cut[k] < 0 && par_unit(blk, &fx_arr[blk], nam1_ok, nam2_ok) >= 0) cut[k] = i;
+                    if (fx_arr[blk].enabled) busy[k] = 1;
+                }
+            }
+            int away = !pi_par_on() ? -1 : cut[0] >= 0 && busy[1] ? 0 : cut[1] >= 0 && busy[0] ? 1 : -1;
+            for (int part = 0; part < 3; part++) {
+                /* away: its blocks before the capture, the whole other path, the rest. Else A, then B. */
+                int k = away < 0 ? part : part == 1 ? !away : away;
+                if (k > 1) break;
+                int from = away >= 0 && part == 2 ? cut[k] : 0;
+                int to   = away >= 0 && part == 0 ? cut[k] : len[k];
+                float *pl = k ? g_pathb_l : g_buf_l, *pr = k ? g_pathb_r : g_buf_r;
+                for (int i = from; i < to; i++) {
+                    uint8_t blk = lane[k][i];
+                    if (par_run_pair(lane[k], len[k], i, pl, pr, fx_arr, nam1_ok, nam2_ok)) continue;
+                    run_single_block(blk, pl, pr, &fx_arr[blk], nam1_ok, nam2_ok,
+                                     pre_env, k ? &pf_b : &pre_faded, ran_masks);
+                }
+                if (away >= 0 && part == 0) {
+                    uint8_t blk = lane[k][cut[k]];
+                    par_begin(par_unit(blk, &fx_arr[blk], nam1_ok, nam2_ok));
+                    par_input(0, DSP_BLOCK_SIZE, blk == FX_NAM1 ? 0 : 1, pl, pr, &fx_arr[blk]);
+                    pi_par_raise(&g_par.ready, DSP_BLOCK_SIZE);
+                }
+            }
+#else
             /* Run Path A (top lane) */
             for (int step = 0; step < FX_NUM_BLOCKS; step++) {
                 uint8_t blk = ord_arr[step];
@@ -4404,7 +4576,6 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
             }
 
             /* Run Path B (bottom lane) */
-            int pf_b = pf_split;
             for (int step = 0; step < FX_NUM_BLOCKS; step++) {
                 uint8_t blk = ord_arr[step];
                 if (blk < FX_NUM_BLOCKS && lane_arr[blk] == LANE_B) {
@@ -4412,6 +4583,7 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
                                      pre_env, &pf_b, ran_masks);
                 }
             }
+#endif
             if (pre_faded && !pf_b) apply_env(g_pathb_l, g_pathb_r, pre_env);
             if (pf_b && !pre_faded) apply_env(g_buf_l, g_buf_r, pre_env);
             pre_faded = pre_faded || pf_b;

@@ -224,6 +224,11 @@ static bool Apply(const u8 *packet,unsigned size,CString &reply)
 		busy=false;
 		return ok;
 	}
+	if(op==23 && size==98){ // cores for the captures; also restarts the numbers
+		if(packet[97]!=1 && packet[97]!=2) return false;
+		Cores(packet[97]);
+		return true;
+	}
 	if(op==18 && size==97){
 		busy=true;
 		bool ok=Keep();

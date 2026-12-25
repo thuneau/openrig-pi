@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.10.0"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.11.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 static unsigned Load (const unsigned &x) { return __atomic_load_n (&x,__ATOMIC_ACQUIRE); }
@@ -196,6 +196,12 @@ struct Audio
 	void Drain () {s32 l,r;while(Load(done)-tail>0) Out(l,r);primed=false;} // before a new start: no old sound, no extra delay
 };
 static Audio audio;
+// 1 or 2 cores for the captures. The numbers start again, to compare. Core 1 may add one old block.
+static void Cores (unsigned n)
+{
+	pi_par_want(n==2);
+	Store(audio.worst,0);Store(audio.between,0);Store(audio.late,0);
+}
 
 class Engine final : public CMultiCoreSupport
 {
@@ -204,6 +210,7 @@ public:
 	unsigned state=0; // 1 running, 2 failed to start
 	void Run (unsigned core) override
 	{
+		if(core==2) pi_par_worker();
 		if(core!=1) { for(;;) asm volatile("wfe"); }
 		unsigned pos=0,seq=0;
 		// Started here because the floating-point setup belongs to this core.
@@ -532,15 +539,19 @@ TShutdownMode CKernel::Run ()
 			item.Format("%c %s [%c]  ",keys[i],fx[i],c&(1u<<i)?'X':'-');
 			line[i/4].Append(item);
 		}
+		static unsigned lastJobs=0;
+		const unsigned jobs=pi_par_jobs();
+		const bool shared=jobs!=lastJobs;
+		lastJobs=jobs;
 		CString json;
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\"}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName);
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;
@@ -548,7 +559,7 @@ TShutdownMode CKernel::Run ()
 		else if(Interface::name[0]) io.Format("%s can't play: %s",Interface::name,strcmp(Interface::state,"unsupported")?"switch it to class compliant mode":"not supported yet");
 		else io="none. Plug in a class compliant USB audio interface";
 		CString page;
-		page.Format("\033[1;1HOPENRIG PI   v%s %s   48 kHz   DSP core 1\033[K\n"
+		page.Format("\033[1;1HOPENRIG PI   v%s %s   48 kHz   DSP cores %s\033[K\n"
 			"Interface: %s\033[K\n"
 			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
 			"1-4 presets   Left / right: previous / next   NAM size now: %s\033[K\n"
@@ -563,7 +574,7 @@ TShutdownMode CKernel::Run ()
 			"Network: %s   WiFi: %s %s\033[K\n"
 			"Presets: %s\033[K\n"
 			"%s%s\033[K",
-			Version,Remote::trial?"TRIAL":"BASE",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
+			Version,Remote::trial?"TRIAL":"BASE",!pi_par_wanted()?"1":shared?"1 and 2, sharing the captures":"1 and 2",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.underruns,audio.dropped,audio.malformed,

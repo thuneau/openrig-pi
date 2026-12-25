@@ -15,9 +15,9 @@ for d in lib lib/sched lib/sound lib/usb lib/input lib/fs lib/net addon/SDCard a
 done
 mkdir -p "$t/repo/tonex-one"; cp -r "$pi" "$t/repo/raspberry-pi"; ln -s "$pi/../tonex-one/nam-a2" "$t/repo/tonex-one/nam-a2"
 cd "$t/repo/raspberry-pi"; mk CIRCLEHOME="$t/circle" clean; rm -rf engine/build; mk CIRCLEHOME="$t/circle" CAPTURE="${1:-}"
-timeout 200 qemu-system-aarch64 -M raspi3b -cpu cortex-a72 -kernel kernel8.img -append "logdev=ttyS1 loglevel=4" \
+timeout 400 qemu-system-aarch64 -M raspi3b -cpu cortex-a72 -kernel kernel8.img -append "logdev=ttyS1 loglevel=4" \
     -serial stdio -display none > "$t/log.txt" 2>&1 &
 q=$!; n=0
-while [ $n -lt 190 ] && ! grep -qE "PASSED|FAILED|stopped|did not|assert|xception" "$t/log.txt"; do sleep 1; n=$((n+1)); done
+while [ $n -lt 390 ] && ! grep -qE "PASSED|FAILED|stopped|did not|assert|xception" "$t/log.txt"; do sleep 1; n=$((n+1)); done
 kill $q 2>/dev/null || true
 grep -vE "^$" "$t/log.txt" | tail -30; grep -q PASSED "$t/log.txt"

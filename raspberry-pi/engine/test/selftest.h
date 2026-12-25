@@ -49,6 +49,16 @@ static TShutdownMode SelfTest (CLogger *log,CScheduler *scheduler)
 		Post(op,op==0?1+v%4:op==1?v%17:op==2?v%128:v&1);
 		if(play(1+v%5,true)==~0u) break;
 	}
+	Post(PI_CMD_DUAL,0);play(600,true); // two captures: core 2 must take one of them in every block
+	for(unsigned n=0;n<6;n++)
+	{
+		pi_par_want(!(n&1));play(2,true);
+		unsigned j=pi_par_jobs(),t=CTimer::GetClockTicks(),peak=play(500,true);
+		t=CTimer::GetClockTicks()-t;j=pi_par_jobs()-j;
+		log->Write("selftest",LogNotice,"two captures, %u cores: %u of 500 shared, peak %u, %u us per block",n&1?1u:2u,j,peak,t/500);
+		check(peak!=~0u && peak>10000 && (n&1?j==0:j>=499),"shared captures");
+	}
+	pi_par_want(1);
 	Post(PI_CMD_LEVEL,8);Post(PI_CMD_BYPASS,1);play(100,false);
 	// Delay and reverb tails ring on in bypass, as on the pedal. They must die away.
 	unsigned early=play(1000,false);play(14000,false);unsigned late=play(200,false);
@@ -121,7 +131,7 @@ static void snprintf_status () // what rig.cjs and the update script look at
 {
 	CString s;
 	s.Format("{\"version\":\"%s\",\"trial\":%u,\"staged\":%u,\"load\":0,\"max\":0,\"late\":0,\"underruns\":0,\"dropped\":0,\"blocks\":1,"
-		"\"net\":\"cable\",\"wifi\":\"%s\",\"store\":\"test\",\"wifiname\":\"%s\",\"mhz\":700,\"celsius\":41}",Version,unsigned(Remote::trial),unsigned(Remote::staged),Net::State(),Net::wifiName);
+		"\"net\":\"cable\",\"wifi\":\"%s\",\"store\":\"test\",\"wifiname\":\"%s\",\"mhz\":700,\"celsius\":41,\"cores\":%u,\"shared\":1}",Version,unsigned(Remote::trial),unsigned(Remote::staged),Net::State(),Net::wifiName,pi_par_wanted()?2u:1u);
 	strcpy(statusJson,(const char *)s);
 }
 static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *net,bool online)
@@ -140,7 +150,7 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 		static const u8 config[]={9,2,18,0,1,1,0,128,50,9,4,1,1,1,1,2,32,0};
 		static int device;
 		Interface::Load();
-		usb_device_found(&device,0x2a39,0x3fb0,"RME","Babyface Pro",config,sizeof config,0);
+		usb_device_found(&device,0x2a39,0x3fb0,"RME","Babyface Pro (70000001)",config,sizeof config,0);
 		Interface::Using(Interface::seen[0],12,12,24,24);
 	}
 	unsigned h=0,write=0;
