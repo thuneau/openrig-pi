@@ -83,6 +83,36 @@ fn set_eq(p: &mut TonexPreset, model: u8, bass: u8, mid: u8, treble: u8, presenc
 
 /// Builds the 16-slot "Showcase" guitar & bass rig setlist.
 pub fn showcase_setlist() -> TonexSetlist {
+    let mut set = showcase_as_written();
+    for p in &mut set.slots {
+        p.fx[FX_DELAY].p[0] = delay_on_todays_scale(p);
+    }
+    set
+}
+
+/// The delay times below were written when Time ran 40..435 ms. Since firmware v1.3.28 it runs
+/// 20..2000 ms, and the same numbers play about three times as long. The same time today:
+fn delay_on_todays_scale(p: &TonexPreset) -> u8 {
+    let d = &p.fx[FX_DELAY];
+    if !d.enabled {
+        return d.p[0];
+    }
+    let sub = pod_midi::tonex::fx_sub_model(FX_DELAY, d.model);
+    pod_midi::tonex::delay_p0_for_ms_sdram(sub, pod_midi::tonex::delay_time_ms(sub, d.p[0]))
+}
+
+/// Puts right a showcase preset saved with the old numbers, if its delay is still as it came.
+pub fn repair_showcase_delays(slots: &mut [TonexPreset]) {
+    let written = showcase_as_written();
+    for p in slots {
+        let same = written.slots.iter().find(|w| w.fx[FX_DELAY].enabled && w.name == p.name && w.fx[FX_DELAY] == p.fx[FX_DELAY]);
+        if let Some(w) = same {
+            p.fx[FX_DELAY].p[0] = delay_on_todays_scale(w);
+        }
+    }
+}
+
+fn showcase_as_written() -> TonexSetlist {
     let mut slots = Vec::with_capacity(16);
 
     // 1. Glassy Thump Clean (Glassy compressed selective-picking / thump clean)
@@ -464,4 +494,38 @@ pub fn showcase_setlist() -> TonexSetlist {
     }
 
     TonexSetlist { name: SHOWCASE_SETLIST_NAME.into(), slots, bank_names: Vec::new() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pod_midi::tonex::{delay_time_ms_sdram, fx_sub_model};
+
+    fn ms(p: &TonexPreset) -> f32 {
+        delay_time_ms_sdram(fx_sub_model(FX_DELAY, p.fx[FX_DELAY].model), p.fx[FX_DELAY].p[0])
+    }
+
+    #[test]
+    fn delays_play_guitar_times() {
+        let set = showcase_setlist();
+        let with: Vec<_> = set.slots.iter().filter(|p| p.fx[FX_DELAY].enabled).collect();
+        assert_eq!(with.len(), 11);
+        for p in with {
+            assert!((250.0..=360.0).contains(&ms(p)), "{}: {:.0} ms", p.name, ms(p));
+        }
+    }
+
+    #[test]
+    fn saved_showcases_are_put_right_once_and_edits_stay() {
+        let mut old = showcase_as_written();
+        old.slots[3].fx[FX_DELAY].p[0] = 60; // the user's own time
+        repair_showcase_delays(&mut old.slots);
+        let new = showcase_setlist();
+        for (i, (a, b)) in old.slots.iter().zip(&new.slots).enumerate() {
+            assert_eq!(a.fx[FX_DELAY].p[0], if i == 3 { 60 } else { b.fx[FX_DELAY].p[0] }, "{}", a.name);
+        }
+        let again = old.clone();
+        repair_showcase_delays(&mut old.slots);
+        assert_eq!(again.slots[4].fx, old.slots[4].fx);
+    }
 }

@@ -110,12 +110,12 @@ pub fn factory_presets(block: usize) -> &'static [FactoryFxPreset] {
             FactoryFxPreset { name: "Slow Leslie Swirl",     model: 5, p: [18, 66, 84, 70] },
             FactoryFxPreset { name: "Fast Leslie Rotary",    model: 5, p: [84, 78, 88, 80] },
         ],
-        FX_DELAY => &[
-            FactoryFxPreset { name: "Warm Tape Echo",          model: 0, p: [96, 54, 42, 48] },
-            FactoryFxPreset { name: "Dotted-8th Ping-Pong",    model: 1, p: [92, 58, 48, 74] },
-            FactoryFxPreset { name: "Crisp Lead Digital",     model: 2, p: [88, 42, 34, 96] },
-            FactoryFxPreset { name: "Dark Analog BBD",        model: 3, p: [76, 52, 44, 34] },
-            FactoryFxPreset { name: "Ambient Modulated Echo", model: 4, p: [108, 68, 52, 72] },
+        FX_DELAY => &[ // Time on the 20..2000 ms scale of firmware v1.3.28+
+            FactoryFxPreset { name: "Warm Tape Echo",          model: 0, p: [43, 54, 42, 48] },
+            FactoryFxPreset { name: "Dotted-8th Ping-Pong",    model: 1, p: [42, 58, 48, 74] },
+            FactoryFxPreset { name: "Crisp Lead Digital",     model: 2, p: [41, 42, 34, 96] },
+            FactoryFxPreset { name: "Dark Analog BBD",        model: 3, p: [38, 52, 44, 34] },
+            FactoryFxPreset { name: "Ambient Modulated Echo", model: 4, p: [46, 68, 52, 72] },
             FactoryFxPreset { name: "Rockabilly Slapback",    model: 5, p: [64, 18, 54, 62] },
             FactoryFxPreset { name: "Backwards Swell",        model: 7, p: [74, 30, 70, 90] },
             FactoryFxPreset { name: "Long Reverse Wash",      model: 7, p: [127, 55, 80, 70] },
