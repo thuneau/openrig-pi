@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.18.1"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.19.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -143,15 +143,15 @@ static void Keys (unsigned char, const unsigned char keys[6])
 		bool held=false;
 		for(auto k:last) if(k==key) held=true;
 		if(held) continue;
-		const unsigned level=(c>>12)&31,mix=(c>>17)&127;
+		const unsigned mix=(c>>17)&127;
 		if(key>=30 && key<=33) Post(PI_CMD_PRESET,key-29);
 		else if(key==47) { if(mix) Post(PI_CMD_MIX,mix-1); } // [
 		else if(key==48) { if(mix<127) Post(PI_CMD_MIX,mix+1); } // ]
 		else if(key==79 || key==80) Post(PI_CMD_STEP,key==79); // right, left
 		else if(key==44) Post(PI_CMD_BYPASS,c&Bypass?0:1);
 		else if(key==5) Post(PI_CMD_BYPASS,1);
-		else if(key==46 || key==87) { if(level<16) Post(PI_CMD_LEVEL,level+1); }
-		else if(key==45 || key==86) { if(level) Post(PI_CMD_LEVEL,level-1); }
+		else if(key==46 || key==87) Post(PI_CMD_OUT,1);
+		else if(key==45 || key==86) Post(PI_CMD_OUT,0);
 		else
 		{
 			const unsigned usages[]={10,6,7,4,12,16,23,21}; // G C D A I M T R
@@ -530,10 +530,13 @@ TShutdownMode CKernel::Run ()
 		if(monitor) io.Format("%s, guitar in %u of %u, %u outputs, %u bit",Interface::name,Interface::input+1,Interface::ins,Interface::outs,Interface::inBits);
 		else if(Interface::name[0]) io.Format("%s can't play: %s",Interface::name,strcmp(Interface::state,"unsupported")?"switch it to class compliant mode":"not supported yet");
 		else io="none. Plug in a class compliant USB audio interface";
+		CString level;
+		if(st.out_cut==PI_OUT_OFF) level="off";
+		else level.Format("%s%u.%u dB",st.out_cut?"-":"",st.out_cut/2,st.out_cut%2*5);
 		CString page;
 		page.Format("\033[1;1HOPENRIG PI   v%s %s   48 kHz   DSP cores %s\033[K\n"
 			"Interface: %s\033[K\n"
-			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %u/16\033[K\n"
+			"Reverb mix %u/127    [ decrease   ] increase\033[K\n%u  %s   |   %s   |   Level %s\033[K\n"
 			"1-4 presets   Left / right: previous / next   NAM size now: %s\033[K\n"
 			"%s\033[K\n%s\033[K\n"
 			"Space bypass   B dry   +/- level    Keyboard %s\033[K\n"
@@ -546,7 +549,7 @@ TShutdownMode CKernel::Run ()
 			"Network: %s   WiFi: %s %s\033[K\n"
 			"Presets: %s   MIDI: %s\033[K\n"
 			"%s%s\033[K",
-			Version,Remote::trial?"TRIAL":"BASE",!pi_par_wanted()?"1":shared?"1 and 2, sharing the captures":"1 and 2",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(c>>12)&31,
+			Version,Remote::trial?"TRIAL":"BASE",!pi_par_wanted()?"1":shared?"1 and 2, sharing the captures":"1 and 2",(const char *)io,(c>>17)&127,st.slot+1,st.name,c&Bypass?"BYPASS":"ACTIVE",(const char *)level,
 			st.nam_ready==2?"A2-FULL":st.nam_ready==1?"A2-LITE":"none",(const char*)line[0],(const char*)line[1],
 			keyboard?"ready":"absent",in,pi>=8388607?"CLIP":"",out,po>=8388607?"CLIP":"",
 			audio.rx,audio.tx,audio.level,audio.reserve,audio.underruns,audio.dropped,audio.malformed,

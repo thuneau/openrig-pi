@@ -109,6 +109,14 @@ typedef struct {
     uint32_t crc32;                            /* CRC32 of all bytes before crc32 */
 } preset_store_v2_hdr_t;
 
+#ifdef OPENRIG_PI
+/* The NAM pedal (FX_EXT_PED, fx.h): its capture's pool index + 1 (0 = none) and that capture's checksum
+ * when this preset was saved. */
+#define PRESET_V2_PED ; uint32_t ped_crc; uint8_t ped_cap1
+static inline uint8_t preset_ped_cap(uint8_t cap1) { return (uint8_t)(cap1 - 1u); } /* DSP_CAP_NONE from 0 */
+#else
+#define PRESET_V2_PED
+#endif
 #define PRESET_V2_FIELDS                                  \
     uint32_t      magic;       /* "OPR2" */               \
     uint16_t      format_ver;  /* PRESET_V2_REC_VER (1) */ \
@@ -132,7 +140,8 @@ typedef struct {
     uint8_t       looper_pos;                             \
     uint8_t        fx_out_vol[FX_NUM_BLOCKS];              \
     uint8_t        fx_ext_p[FX_NUM_BLOCKS][4];             \
-    env_trig_cfg_t env_trig
+    env_trig_cfg_t env_trig                               \
+    PRESET_V2_PED
 
 typedef struct {
     PRESET_V2_FIELDS;

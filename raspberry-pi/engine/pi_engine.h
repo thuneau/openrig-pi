@@ -20,13 +20,15 @@ enum {
     PI_CMD_PRESET = 0, PI_CMD_LEVEL = 1, PI_CMD_MIX = 2, PI_CMD_BYPASS = 3,
     PI_CMD_GATE = 4, PI_CMD_COMP, PI_CMD_DRIVE, PI_CMD_AMP, PI_CMD_CAB, PI_CMD_CHORUS,
     PI_CMD_DELAY, PI_CMD_REVERB, PI_CMD_STEP, /* keyboard only */
+    PI_CMD_OUT, /* keyboard only: output level 1 = a dB up, 0 = a dB down */
     PI_CMD_DUAL /* self-test only: preset 1 with its capture twice, side by side */
 };
 
 typedef struct {
-    uint32_t control;             /* bits 0-7 blocks, 8-9 preset (low bits), 10 bypass, 12-16 level, 17-23 reverb mix */
+    uint32_t control;             /* bits 0-7 blocks, 8-9 preset (low bits), 10 bypass, 12-16 output level (32nds, what versions up to 0.18 had), 17-23 reverb mix */
     uint32_t nam_ready;           /* NAM 1: 0 = no capture, 1 = A2-Lite, 2 = A2-Full */
     uint32_t slot;                /* 0-149 */
+    uint32_t out_cut;             /* output level, half dB below full scale; PI_OUT_OFF = silent */
     char     name[PI_NAME_BYTES]; /* the preset's own name */
 } pi_status_t;
 
@@ -34,6 +36,12 @@ typedef struct {
  * Presets are kept when pi_store_attach and pi_store_open came first (pi_store.h). */
 int  pi_engine_init(void *pool, size_t bytes);
 void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]); /* signed 24-bit */
+
+/* The level of everything that goes out, after the output limiter: half dB below full scale, 0 to 120. */
+#define PI_OUT_OFF 127u
+uint32_t pi_out_cut(void);
+void     pi_out_set(uint32_t cut);
+
 int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */
 void pi_engine_command(unsigned op, unsigned value);
 void pi_engine_status(pi_status_t *out);

@@ -174,6 +174,7 @@ fn embed_path(opt: &mut Option<String>, files: &mut BTreeMap<String, EmbeddedFil
 fn embed_preset_assets(preset: &mut TonexPreset, files: &mut BTreeMap<String, EmbeddedFile>) {
     embed_path(&mut preset.capture_path, files);
     embed_path(&mut preset.nam2_capture_path, files);
+    embed_path(&mut preset.pedal_capture_path, files);
     embed_path(&mut preset.cab1_ir_path, files);
     embed_path(&mut preset.cab2_ir_path, files);
 }
@@ -219,6 +220,7 @@ fn keep_copy_in(out_dir: &Path, src: &Path) -> std::io::Result<PathBuf> {
 fn unpack_preset_assets(preset: &mut TonexPreset, files: &BTreeMap<String, EmbeddedFile>, out_dir: &Path) {
     unpack_path(&mut preset.capture_path, files, out_dir);
     unpack_path(&mut preset.nam2_capture_path, files, out_dir);
+    unpack_path(&mut preset.pedal_capture_path, files, out_dir);
     unpack_path(&mut preset.cab1_ir_path, files, out_dir);
     unpack_path(&mut preset.cab2_ir_path, files, out_dir);
 }

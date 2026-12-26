@@ -30,7 +30,7 @@ use pod_midi::tonex::{
     LOOPER_CLEAR_SELECTED, LOOPER_LEVEL, LOOPER_PRESS, LOOPER_SELECT, LOOPER_STATE, LOOPER_STOP_ALL, LOOPER_STOP_ONE, LOOPER_TAP,
     LOOPER_TONE_BASS, LOOP_TONE_FLAT, LEGACY_NUM_SLOTS, MAX_NUM_SLOTS, NUM_SLOTS,
 };
-use pod_midi::tonex::TypeMemRecord;
+use pod_midi::tonex::{TypeMemRecord, PEDAL_UNIT};
 
 mod type_mem;
 #[cfg(test)]
@@ -356,6 +356,15 @@ pub struct TonexPreset {
     /// Raspberry Pi). A pedal always plays Lite.
     #[serde(default, skip_serializing_if = "is_no_lite")]
     pub nam_lite: [bool; 2],
+    /// The capture of the preset's NAM pedal (a Drive type on a Raspberry Pi); a ToneX has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pedal_capture_path: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pedal_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pedal_meta_note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pedal_lite: bool,
     #[serde(default)]
     pub nam1_meta_note: String,
     #[serde(default)]
@@ -506,6 +515,15 @@ impl KnobMode {
 
 impl TonexPreset {
     fn nam_asset(&self, unit: u8) -> NamAsset {
+        if unit == PEDAL_UNIT {
+            return NamAsset {
+                path: self.pedal_capture_path.clone(),
+                name: self.pedal_name.clone(),
+                meta_note: self.pedal_meta_note.clone(),
+                lite: self.pedal_lite,
+                ..NamAsset::default()
+            };
+        }
         if unit & 1 == 0 {
             NamAsset {
                 path: self.capture_path.clone(),
@@ -532,6 +550,13 @@ impl TonexPreset {
     }
 
     fn set_nam_asset(&mut self, unit: u8, a: &NamAsset) {
+        if unit == PEDAL_UNIT {
+            self.pedal_capture_path = a.path.clone();
+            self.pedal_name = a.name.clone();
+            self.pedal_meta_note = a.meta_note.clone();
+            self.pedal_lite = a.lite;
+            return;
+        }
         self.nam_lite[(unit & 1) as usize] = a.lite;
         if unit & 1 == 0 {
             self.capture_path = a.path.clone();
@@ -566,6 +591,10 @@ impl Default for TonexPreset {
             nam1_name: String::new(),
             nam2_capture_path: None,
             nam2_name: String::new(),
+            pedal_capture_path: None,
+            pedal_name: String::new(),
+            pedal_meta_note: String::new(),
+            pedal_lite: false,
             nam1_meta_note: String::new(),
             nam2_meta_note: String::new(),
             notes: String::new(),
@@ -634,6 +663,7 @@ pub fn preset_holds_something(p: &TonexPreset) -> bool {
     !p.name.trim().is_empty()
         || p.capture_path.is_some()
         || p.nam2_capture_path.is_some()
+        || p.pedal_capture_path.is_some()
         || p.cab1_ir_path.is_some()
         || p.cab2_ir_path.is_some()
 }
@@ -978,6 +1008,20 @@ impl AutoPushJob {
                             Err(e) => {
                                 record_err(slot, &mut slot_ok, &mut first_error, format!("NAM 2 read: {e}"));
                             }
+                        }
+                    }
+                }
+                if let Some(path3) = p.pedal_capture_path.as_deref().filter(|s| !s.is_empty() && dev.has_nam_pedal()) {
+                    if !Path::new(path3).exists() {
+                        record_err(slot, &mut slot_ok, &mut first_error, format!("NAM pedal file missing: {path3}"));
+                    } else {
+                        let sent = tonex::extract_a2lite_with_meta(Path::new(path3)).and_then(|ex| {
+                            let name = if p.pedal_name.is_empty() { ex.name.as_str() } else { p.pedal_name.as_str() };
+                            let w = ex.weights_for(dev.plays_a2_full(), p.pedal_lite);
+                            dev.upload_capture_unit_ex(slot, PEDAL_UNIT, name, w, p.gain, p.bass, p.mid, p.treble, p.volume, p.color_idx & 7, None, true)
+                        });
+                        if let Err(e) = sent {
+                            record_err(slot, &mut slot_ok, &mut first_error, format!("NAM pedal upload: {e}"));
                         }
                     }
                 }
@@ -1437,6 +1481,7 @@ fn snapshot_into_preset(p: &mut TonexPreset, snap: &SavedSnapshot) {
     p.cab1_ir_long = snap.cab1_ir_long;
     p.set_nam_asset(0, &snap.nam[0]);
     p.set_nam_asset(1, &snap.nam[1]);
+    p.set_nam_asset(PEDAL_UNIT, &snap.nam[2]);
     p.eq_ext = snap.eq_ext.clone();
     p.fx_tone = snap.fx_tone;
     p.mtap = snap.mtap;
@@ -1461,7 +1506,7 @@ fn patch_snapshot(cur: &SavedSnapshot, from: &SavedSnapshot, to: &SavedSnapshot)
         )*};
     }
     take!(gain, bass, mid, treble, volume, color_idx, route_mode, chain_order, block_lane, split, eq_ext, fx_tone, mtap, dyneq, nam_cal, eq_cut_ext, tempo, knobs, knob_mode, type_mem, v16_extras);
-    for u in 0..2 {
+    for u in 0..3 {
         if from.nam[u].path != to.nam[u].path || from.nam[u].lite != to.nam[u].lite {
             out.nam[u] = to.nam[u].clone();
         }
@@ -1548,6 +1593,10 @@ struct UndoStep {
     capture: Option<CaptureSwap>,
 }
 
+fn nam_unit_name(unit: u8) -> &'static str {
+    ["NAM 1", "NAM 2", "NAM pedal"][unit.min(PEDAL_UNIT) as usize]
+}
+
 /// One NAM unit's capture as the preset keeps it: what a capture load changes, and what undo
 /// puts back by loading that file onto the pedal again. The preset that's playing has a live
 /// copy (`TonexManager::live_nam`): a capture load is an unsaved edit until Save (v1.5.14).
@@ -1575,7 +1624,7 @@ impl NamAsset {
     fn restorable(&self, unit: u8) -> bool {
         match &self.path {
             Some(p) => Path::new(p).is_file(),
-            None => unit == 1,
+            None => unit != 0,
         }
     }
 }
@@ -1635,7 +1684,7 @@ struct SavedSnapshot {
     cab_ir_name: [String; 2],
     cab1_ir_long: bool,
     /// NAM 1 and NAM 2 captures.
-    nam: [NamAsset; 2],
+    nam: [NamAsset; 3],
     eq_ext: TonexEqExtSet,
     fx_tone: TonexFxToneCfg,
     mtap: TonexMtapCfg,
@@ -1879,6 +1928,12 @@ pub enum TonexIntent {
     /// preset's notes, as one undo step: undo takes both back.
     LoadCaptureWithCredit { slot: u8, nam_unit: u8, path: String, credit: String },
     ClearNam2(u8),
+    /// Makes a block the preset's NAM pedal, its knobs in the middle.
+    PlayNamPedal { block: usize },
+    /// Takes the NAM pedal's capture out of a preset.
+    ClearPedal(u8),
+    /// The Pi's output level, half dB below full scale.
+    SetPiOut(u8),
     PickIrFile { slot: u8, cab_unit: u8 },
     ClearIr { slot: u8, cab_unit: u8 },
     #[allow(dead_code)]
@@ -2810,7 +2865,15 @@ pub struct TonexManager {
     pub live_cab_ir_name: [String; 2],
     pub live_cab1_ir_long: bool,
     /// Live NAM 1 / NAM 2 captures on the active slot (kept separate from `presets()` until Save).
-    live_nam: [NamAsset; 2],
+    live_nam: [NamAsset; 3],
+    /// The Pi has a NAM pedal capture in the preset that's playing (from its answer).
+    pub pedal_ready: bool,
+    /// A block on its way to being the NAM pedal, once its new type's own settings are in.
+    pedal_wait: Option<usize>,
+    /// The preset that was asked about.
+    pedal_asked: Option<u8>,
+    /// The Pi's output level, half dB below full scale; `None`: not known, or not a Pi that has one.
+    pub pi_out: Option<u8>,
     /// Per-slot stored preset read back from the pedal (`0x25` -> `0x63`), never polluted by live edits.
     pedal_stored: Vec<Option<SavedSnapshot>>,
     /// Total slots reported by the connected pedal (`16` legacy, `150` on firmware `v1.4.0+`).
@@ -3228,6 +3291,10 @@ impl TonexManager {
             live_cab_ir_name: [String::new(), String::new()],
             live_cab1_ir_long: false,
             live_nam: Default::default(),
+            pedal_ready: false,
+            pedal_asked: None,
+            pedal_wait: None,
+            pi_out: None,
             pedal_stored: vec![None; MAX_NUM_SLOTS],
             pedal_total_slots: LEGACY_NUM_SLOTS,
             slot_filled_150: vec![false; MAX_NUM_SLOTS],
@@ -3637,7 +3704,7 @@ impl TonexManager {
         self.live_cab_ir_name = names;
         self.live_cab1_ir_long = long;
         let p = &self.presets()[idx];
-        self.live_nam = [p.nam_asset(0), p.nam_asset(1)];
+        self.live_nam = [p.nam_asset(0), p.nam_asset(1), p.nam_asset(PEDAL_UNIT)];
     }
 
     fn live_snapshot(&self) -> SavedSnapshot {
@@ -3691,6 +3758,8 @@ impl TonexManager {
             && a.nam[1].path == b.nam[1].path
             && a.nam[0].lite == b.nam[0].lite
             && a.nam[1].lite == b.nam[1].lite
+            && a.nam[2].path == b.nam[2].path
+            && a.nam[2].lite == b.nam[2].lite
             && a.eq_ext.same_sound(&b.eq_ext, &a.fx, &b.fx)
             && a.fx_tone == b.fx_tone
             && a.mtap.semantically_eq(&b.mtap)
@@ -3943,7 +4012,7 @@ impl TonexManager {
             cab_ir: [p.cab1_ir_path.clone(), p.cab2_ir_path.clone()],
             cab_ir_name: [p.cab1_ir_name.clone(), p.cab2_ir_name.clone()],
             cab1_ir_long: p.cab1_ir_long,
-            nam: [p.nam_asset(0), p.nam_asset(1)],
+            nam: [p.nam_asset(0), p.nam_asset(1), p.nam_asset(PEDAL_UNIT)],
             eq_ext,
             fx_tone: sp.fx.fx_tone.unwrap_or(p.fx_tone),
             mtap: sp.fx.mtap.unwrap_or(p.mtap),
@@ -4090,7 +4159,7 @@ fn snapshot_of(p: &TonexPreset, slot: u8) -> SavedSnapshot {
         cab_ir: [p.cab1_ir_path.clone(), p.cab2_ir_path.clone()],
         cab_ir_name: [p.cab1_ir_name.clone(), p.cab2_ir_name.clone()],
         cab1_ir_long: p.cab1_ir_long,
-        nam: [p.nam_asset(0), p.nam_asset(1)],
+        nam: [p.nam_asset(0), p.nam_asset(1), p.nam_asset(PEDAL_UNIT)],
         eq_ext: p.eq_ext.clone(),
         fx_tone: p.fx_tone,
         mtap: p.mtap,
@@ -4435,11 +4504,12 @@ impl TonexManager {
     /// live (maybe unsaved) one for the preset that's playing.
     pub fn file_in(&self, slot: usize, unit: u8, ir: bool) -> Option<&str> {
         if slot == self.active_slot as usize {
-            let u = (unit & 1) as usize;
+            let u = if ir { unit & 1 } else { unit.min(PEDAL_UNIT) } as usize;
             return if ir { self.live_cab_ir[u].as_deref() } else { self.live_nam[u].path.as_deref() };
         }
         let p = self.presets().get(slot)?;
-        match (ir, unit & 1) {
+        match (ir, if ir { unit & 1 } else { unit }) {
+            (false, PEDAL_UNIT) => p.pedal_capture_path.as_deref(),
             (false, 0) => p.capture_path.as_deref(),
             (false, _) => p.nam2_capture_path.as_deref(),
             (true, 0) => p.cab1_ir_path.as_deref(),
@@ -5849,6 +5919,23 @@ impl TonexManager {
         }
         self.pump_spectrum(Instant::now());
         self.poll_type_switch(Instant::now());
+        if let Some(block) = self.pedal_wait.filter(|_| !self.type_switch_pending()) {
+            self.pedal_wait = None;
+            if pod_midi::tonex_models::is_nam_pedal(block, self.fx[block].model, [0, 0, 1, 0]) {
+                self.apply(TonexIntent::PlayNamPedal { block });
+            }
+        }
+        if self.pedal_asked != Some(self.active_slot) {
+            self.pedal_wait = None;
+            self.pedal_asked = Some(self.active_slot);
+            self.pedal_ready = false;
+            if let Some(dev) = self.device.as_mut() {
+                let _ = dev.request_pi_pedal(self.active_slot);
+                if self.pi_out.is_none() {
+                    let _ = dev.pi_out(None); // what it said while connecting may be gone
+                }
+            }
+        }
         // Events a pedal pull held for us come first, in the order they arrived.
         let mut events = std::mem::take(&mut self.replay_events);
         if let Some(dev) = self.device.as_ref() {
@@ -5892,6 +5979,20 @@ impl TonexManager {
                     });
                 }
                 TonexEvent::PiFullStored(_) => {}
+                TonexEvent::PiOut(level) => self.pi_out = Some(level),
+                TonexEvent::PiPedal { slot, name } => {
+                    if slot == self.active_slot {
+                        self.pedal_ready = name.is_some();
+                    }
+                    // Loaded from another computer: at least its name is known here.
+                    let here = slot == self.active_slot && self.live_nam[2].path.is_none();
+                    if let Some(name) = name.filter(|_| here && !self.pedal_plays_another_setlist()) {
+                        self.live_nam[2].name.clone_from(&name);
+                        if let Some(p) = self.presets_mut().get_mut(slot as usize).filter(|p| p.pedal_capture_path.is_none()) {
+                            p.pedal_name = name;
+                        }
+                    }
+                }
                 TonexEvent::PiController(name) => self.pi_controller = name,
                 TonexEvent::PiControllerSent(m) => self.pi_controller_sent.push(m),
                 TonexEvent::PiRiff { mode, samples, position, loading } => self.di_looper.on_pi_state(mode, samples, position, loading),
@@ -6771,6 +6872,8 @@ impl TonexManager {
                 p.nam1_name.clear();
                 p.nam2_capture_path = None;
                 p.nam2_name.clear();
+                p.pedal_capture_path = None;
+                p.pedal_name.clear();
             }
             self.active_setlist = prev_active;
             self.pedal_stored[idx] = Some(snap);
@@ -6866,6 +6969,7 @@ impl TonexManager {
             }
         }
         self.finish_pedal_pull(target);
+        self.pedal_asked = None; // for the NAM pedal's name
         // A pedal auto-save read whose answer the pull used: ask again so it completes as usual.
         if let Some(dev) = self.device.as_mut() {
             for page in 0..pulled_masks.len() {
@@ -8096,6 +8200,9 @@ impl TonexManager {
                 let _ = self.upload_file_unit_ex(slot, 1, path2, silent);
             }
         }
+        if let Some(path3) = p.pedal_capture_path.as_deref().filter(|p| self.has_nam_pedal() && Path::new(p).exists()) {
+            let _ = self.upload_file_unit_ex(slot, PEDAL_UNIT, path3, silent);
+        }
         if let Some(ir1) = &p.cab1_ir_path {
             if Path::new(ir1).exists() {
                 let _ = self.upload_ir_file_ex(slot, 0, ir1, silent);
@@ -8526,7 +8633,7 @@ impl TonexManager {
             TonexIntent::SetMtap(_) => record("4-Tap delay".into(), Some("mtap".into())),
             TonexIntent::SetDynEq { .. } => record("Dynamic EQ".into(), Some("dyneq".into())),
             TonexIntent::SetNamLite { unit, .. } => {
-                UndoKind::Capture { slot: self.selected_slot, unit: unit & 1, label: format!("NAM {} size", (unit & 1) + 1) }
+                UndoKind::Capture { slot: self.selected_slot, unit: *unit, label: format!("{} size", nam_unit_name(*unit)) }
             }
             TonexIntent::SetNamCalUnit { unit, .. } => record(format!("NAM {} calibration", unit + 1), None),
             TonexIntent::SetEqBlockCut { blk, .. } => record("EQ cuts".into(), Some(format!("eqcut:{blk}"))),
@@ -8545,20 +8652,25 @@ impl TonexManager {
             TonexIntent::RevertSlot(_) => record("Reset to saved".into(), None),
             TonexIntent::UploadCaptureFile { slot, nam_unit, path } => UndoKind::Capture {
                 slot: *slot,
-                unit: nam_unit & 1,
+                unit: *nam_unit,
                 label: capture_undo_label(path),
             },
             TonexIntent::LoadCaptureWithCredit { slot, nam_unit, path, .. } => UndoKind::Capture {
                 slot: *slot,
-                unit: nam_unit & 1,
+                unit: *nam_unit,
                 label: capture_undo_label(path),
             },
             TonexIntent::FilePicked(PickedFile::Capture { slot, nam_unit, path }) => UndoKind::Capture {
                 slot: *slot,
-                unit: nam_unit & 1,
+                unit: *nam_unit,
                 label: capture_undo_label(&path.to_string_lossy()),
             },
             TonexIntent::ClearNam2(slot) => UndoKind::Capture { slot: *slot, unit: 1, label: "Clear NAM 2".into() },
+            TonexIntent::ClearPedal(slot) => UndoKind::Capture { slot: *slot, unit: PEDAL_UNIT, label: "Clear NAM pedal".into() },
+            TonexIntent::SetPiOut(_) => UndoKind::Keep,
+            // With another type first, that switch is its own step and this one follows (`pedal_wait`).
+            TonexIntent::PlayNamPedal { block } if !pod_midi::tonex_models::is_nam_pedal(*block, self.fx[*block].model, [0, 0, 1, 0]) => UndoKind::Keep,
+            TonexIntent::PlayNamPedal { .. } => record("NAM pedal".into(), None),
             TonexIntent::LoadIrFile { slot, .. }
             | TonexIntent::ClearIr { slot, .. }
             | TonexIntent::PullSlotFromPedal(slot)
@@ -8755,7 +8867,7 @@ impl TonexManager {
     /// playing, the saved one for the others.
     pub fn nam_in(&self, slot: usize, unit: u8) -> NamAsset {
         if slot == self.active_slot as usize {
-            return self.live_nam[(unit & 1) as usize].clone();
+            return self.live_nam[unit.min(PEDAL_UNIT) as usize].clone();
         }
         self.presets().get(slot.min(self.slot_count().saturating_sub(1))).map(|p| p.nam_asset(unit)).unwrap_or_default()
     }
@@ -8771,7 +8883,7 @@ impl TonexManager {
             n.output_dbu = out_dbu.or(n.output_dbu);
         };
         if slot == self.active_slot as usize {
-            fill(&mut self.live_nam[(unit & 1) as usize]);
+            fill(&mut self.live_nam[unit.min(PEDAL_UNIT) as usize]);
         } else if let Some(p) = self.presets_mut().get_mut(slot.min(MAX_NUM_SLOTS - 1)) {
             let mut n = p.nam_asset(unit);
             fill(&mut n);
@@ -8783,10 +8895,16 @@ impl TonexManager {
     /// to the pedal only once it has answered (`draft_replayed_slot`), which over a network can
     /// come after the load, and would put the capture before it back.
     fn draft_takes_nam(&mut self, slot: u8, unit: u8) {
-        let u = (unit & 1) as usize;
+        let u = unit.min(PEDAL_UNIT) as usize;
         let blk = if u == 0 { FX_NAM1 } else { FX_NAM2 };
         let idx = self.clamp_slot(slot) as usize;
         let asset = self.nam_in(idx, unit);
+        if unit == PEDAL_UNIT {
+            if let Some(d) = self.unsaved_drafts[idx].as_mut() {
+                d.nam[u] = asset;
+            }
+            return;
+        }
         let (fx, cal) = if slot == self.active_slot {
             (self.fx[blk], self.nam_cal)
         } else {
@@ -8816,7 +8934,7 @@ impl TonexManager {
 
     fn put_nam(&mut self, slot: u8, unit: u8, asset: NamAsset) {
         if slot == self.active_slot {
-            self.live_nam[(unit & 1) as usize] = asset;
+            self.live_nam[unit.min(PEDAL_UNIT) as usize] = asset;
         } else {
             let idx = self.clamp_slot(slot) as usize;
             if let Some(p) = self.presets_mut().get_mut(idx) {
@@ -8829,8 +8947,8 @@ impl TonexManager {
     /// Loads the captures of `to` onto the pedal's `slot` where they differ from `from` (Reset,
     /// a draft played again): the file loaded silently, or NAM 2 cleared. The live copy is the
     /// caller's to set.
-    fn load_nam_files(&mut self, slot: u8, from: &[NamAsset; 2], to: &[NamAsset; 2]) {
-        for unit in 0..2u8 {
+    fn load_nam_files(&mut self, slot: u8, from: &[NamAsset; 3], to: &[NamAsset; 3]) {
+        for unit in 0..3u8 {
             let (f, t) = (&from[unit as usize], &to[unit as usize]);
             if f.path == t.path && f.lite == t.lite {
                 continue;
@@ -8840,6 +8958,11 @@ impl TonexManager {
                     let _ = self.upload_file_unit_ex(slot, unit, path, true);
                 }
                 Some(_) => {}
+                None if unit == PEDAL_UNIT => {
+                    if let Some(dev) = self.live_device() {
+                        let _ = dev.clear_pi_pedal(slot);
+                    }
+                }
                 None if unit == 1 => {
                     self.nam2_ready = false;
                     if let Some(dev) = self.live_device() {
@@ -8859,7 +8982,9 @@ impl TonexManager {
             for (u, asset) in next.nam.iter_mut().enumerate() {
                 if asset.path != cur.nam[u].path && !asset.restorable(u as u8) {
                     *asset = cur.nam[u].clone();
-                    next.nam_cal.units[u] = cur.nam_cal.units[u];
+                    if u < 2 {
+                        next.nam_cal.units[u] = cur.nam_cal.units[u];
+                    }
                     kept = true;
                 }
             }
@@ -8891,6 +9016,11 @@ impl TonexManager {
             Some(path) => {
                 if self.device.is_some() {
                     self.upload_file_unit_ex(slot, unit, path, true);
+                }
+            }
+            None if unit == PEDAL_UNIT => {
+                if let Some(dev) = self.live_device() {
+                    let _ = dev.clear_pi_pedal(slot);
                 }
             }
             None => {
@@ -9645,6 +9775,9 @@ impl TonexManager {
                         if let Some(path2) = &cloned.nam2_capture_path {
                             let _ = self.upload_file_unit(dst, 1, path2);
                         }
+                        if let Some(path3) = cloned.pedal_capture_path.as_deref().filter(|_| self.has_nam_pedal()) {
+                            let _ = self.upload_file_unit(dst, PEDAL_UNIT, path3);
+                        }
                         self.push_fx_chain_to_device(cloned.chain_order, cloned.fx);
                         if let Some(dev) = self.device.as_mut() {
                             let _ = dev.save_slot_params(dst);
@@ -9792,7 +9925,7 @@ impl TonexManager {
                             return;
                         }
                         self.set_slot_loaded(b as usize, true);
-                        if p_a.capture_path.is_some() || p_a.nam2_capture_path.is_some() {
+                        if p_a.capture_path.is_some() || p_a.nam2_capture_path.is_some() || p_a.pedal_capture_path.is_some() {
                             let _ = self.push_preset_to_hw(a, true);
                         }
                     } else if hw_b && !hw_a {
@@ -9801,14 +9934,14 @@ impl TonexManager {
                             return;
                         }
                         self.set_slot_loaded(a as usize, true);
-                        if p_b.capture_path.is_some() || p_b.nam2_capture_path.is_some() {
+                        if p_b.capture_path.is_some() || p_b.nam2_capture_path.is_some() || p_b.pedal_capture_path.is_some() {
                             let _ = self.push_preset_to_hw(b, true);
                         }
                     } else {
-                        if p_a.capture_path.is_some() || p_a.nam2_capture_path.is_some() {
+                        if p_a.capture_path.is_some() || p_a.nam2_capture_path.is_some() || p_a.pedal_capture_path.is_some() {
                             let _ = self.push_preset_to_hw(a, true);
                         }
-                        if p_b.capture_path.is_some() || p_b.nam2_capture_path.is_some() {
+                        if p_b.capture_path.is_some() || p_b.nam2_capture_path.is_some() || p_b.pedal_capture_path.is_some() {
                             let _ = self.push_preset_to_hw(b, true);
                         }
                     }
@@ -9914,6 +10047,38 @@ impl TonexManager {
                     let _ = dev.clear_nam2(slot);
                 }
                 self.status = Some(format!("Cleared NAM 2 on slot {}", slot + 1));
+            }
+            TonexIntent::PlayNamPedal { block } => {
+                let extra = [0, 0, pod_midi::tonex_models::EXTRA_NAM_PEDAL, 0];
+                if !pod_midi::tonex_models::is_nam_pedal(block, self.fx[block].model, extra) {
+                    self.apply_intent(TonexIntent::SetFxModel { block, model: pod_midi::tonex::fx_encode_model(block, FX_DRIVE, 0) });
+                    self.pedal_wait = Some(block);
+                    return;
+                }
+                for (pidx, value) in [(0, 64), (1, 64), (2, 64), (3, 0)] {
+                    self.apply_intent(TonexIntent::SetFxParam { block, pidx, value });
+                }
+                self.apply_intent(TonexIntent::SetV16FxExtP { block, params: extra });
+            }
+            TonexIntent::ClearPedal(slot) => {
+                self.put_nam(slot, PEDAL_UNIT, NamAsset::default());
+                self.draft_takes_nam(slot, PEDAL_UNIT);
+                if slot == self.active_slot {
+                    self.pedal_ready = false;
+                }
+                if let Some(dev) = self.live_device() {
+                    let _ = dev.clear_pi_pedal(slot);
+                }
+                self.status = Some(format!("Took the NAM pedal's capture out of slot {}", slot + 1));
+            }
+            TonexIntent::SetPiOut(level) => {
+                let level = if level > 120 { tonex::PI_OUT_OFF } else { level };
+                self.pi_out = Some(level);
+                if let Some(dev) = self.device.as_mut() {
+                    if let Err(e) = dev.pi_out(Some(level)) {
+                        self.error = Some(format!("{e}"));
+                    }
+                }
             }
             TonexIntent::PickIrFile { slot, cab_unit } => {
                 let last_dir = self.ir_history.last_dir.clone();
@@ -10269,7 +10434,7 @@ impl TonexManager {
                 }
             }
             TonexIntent::SetNamLite { unit, lite } => {
-                let (slot, unit) = (self.selected_slot, unit & 1);
+                let (slot, unit) = (self.selected_slot, unit.min(PEDAL_UNIT));
                 let mut asset = self.nam_in(slot as usize, unit);
                 if asset.lite == lite {
                     return;
@@ -10278,10 +10443,14 @@ impl TonexManager {
                 let path = asset.path.clone();
                 self.put_nam(slot, unit, asset);
                 let size = if lite { "A2-Lite" } else { "A2-Full" };
-                self.status = Some(format!("NAM {} plays {size}", unit + 1));
+                self.status = Some(format!("{} plays {size}", nam_unit_name(unit)));
                 let Some(path) = path.filter(|p| !p.is_empty()) else { return };
                 if slot != self.active_slot || self.is_browsing_other_setlist() {
                     return; // goes to the Pi with the preset
+                }
+                if unit == PEDAL_UNIT {
+                    self.upload_pedal_file(slot, &path, true);
+                    return;
                 }
                 let ex = match tonex::extract_a2lite_with_meta(Path::new(&path)) {
                     Ok(ex) => ex,
@@ -11511,7 +11680,7 @@ impl TonexManager {
         self.pedal_stored = vec![None; MAX_NUM_SLOTS];
         for (i, p) in presets.iter().enumerate() {
             let has_content =
-                p.capture_path.is_some() || p.nam2_capture_path.is_some() || !p.name.trim().is_empty();
+                p.capture_path.is_some() || p.nam2_capture_path.is_some() || p.pedal_capture_path.is_some() || !p.name.trim().is_empty();
             if !has_content {
                 continue;
             }
@@ -12441,7 +12610,7 @@ impl TonexManager {
     pub fn upload_file_unit(&mut self, slot: u8, nam_unit: u8, path_str: &str) -> bool {
         let slot = self.clamp_slot(slot);
         let ok = self.upload_file_unit_ex(slot, nam_unit, path_str, false);
-        self.draft_takes_nam(slot, nam_unit & 1);
+        self.draft_takes_nam(slot, nam_unit.min(PEDAL_UNIT));
         // A load into another slot makes the pedal play that one; into the active one it's an
         // edit, measured against the same saved preset as before.
         if ok && slot != self.active_slot {
@@ -12452,7 +12621,66 @@ impl TonexManager {
         ok
     }
 
+    /// The connected Pi can play a capture in a Drive block, or nothing is connected (the preset can be
+    /// made all the same).
+    pub fn has_nam_pedal(&self) -> bool {
+        self.device.as_ref().map_or(crate::window_pedal::is_pi(), TonexMidi::has_nam_pedal)
+    }
+
+    /// Where the preset on screen plays its NAM pedal: the first Drive block of that type in the chain.
+    pub fn nam_pedal_block(&self) -> Option<usize> {
+        self.chain_order.iter().map(|&b| b as usize).find(|&b| b < FX_NUM_BLOCKS && self.is_nam_pedal(b))
+    }
+
+    pub fn is_nam_pedal(&self, block: usize) -> bool {
+        pod_midi::tonex_models::is_nam_pedal(block, self.fx[block].model, self.v16_extras.fx_ext_p[block])
+    }
+
+    /// The NAM pedal's part of [`Self::upload_file_unit_ex`]: no calibration, no block of its own to
+    /// switch on, and the preset keeps its name.
+    fn upload_pedal_file(&mut self, slot: u8, path_str: &str, silent: bool) -> bool {
+        let ex = match tonex::extract_a2lite_with_meta(Path::new(path_str)) {
+            Ok(ex) => ex,
+            Err(e) => {
+                self.error = Some(e.to_string());
+                return false;
+            }
+        };
+        let had = self.nam_in(slot as usize, PEDAL_UNIT);
+        if !silent {
+            self.nam_history.record(path_str);
+            let meta_note = ex.loudness_db.map(|l| format!("Loudness {l:.1} dB")).unwrap_or_default();
+            let asset = NamAsset { path: Some(path_str.into()), name: ex.name.clone(), meta_note, lite: had.lite, ..NamAsset::default() };
+            self.put_nam(slot, PEDAL_UNIT, asset);
+        }
+        let name = if silent && !had.name.is_empty() { had.name } else { ex.name.clone() };
+        let (g, b, m, t, v, c) = (self.gain, self.bass, self.mid, self.treble, self.volume, self.color_idx);
+        let Some(dev) = self.device.as_mut() else {
+            self.error = Some("The Pi is not connected: the capture goes there with the preset".into());
+            return false;
+        };
+        let w = ex.weights_for(dev.plays_a2_full(), had.lite);
+        // Silent, like a push: the Pi takes it in without touching anything else of the preset.
+        if let Err(e) = dev.upload_capture_unit_ex(slot, PEDAL_UNIT, &name, w, g, b, m, t, v, c, None, true) {
+            self.error = Some(format!("Upload failed: {e}"));
+            return false;
+        }
+        if !silent {
+            let _ = dev.set_slot_draft(slot, true);
+        }
+        self.pedal_asked = None;
+        self.error = None;
+        if !silent {
+            let hint = if slot == self.active_slot && self.nam_pedal_block().is_none() { ": choose \"NAM Pedal\" in a Drive block to hear it" } else { "" };
+            self.status = Some(format!("Loaded \"{name}\" for the NAM pedal of slot {}{hint}", slot + 1));
+        }
+        true
+    }
+
     pub fn upload_file_unit_ex(&mut self, slot: u8, nam_unit: u8, path_str: &str, silent: bool) -> bool {
+        if nam_unit == PEDAL_UNIT {
+            return self.upload_pedal_file(self.clamp_slot(slot), path_str, silent);
+        }
         let pedal = self.pedal_name();
         let slot = self.clamp_slot(slot);
         let unit = nam_unit & 1;
@@ -12917,6 +13145,10 @@ impl TonexManager {
         // pedal always fall back cleanly to their actual saved presets.
         self.reset_type_mem_link();
         self.device = None;
+        self.pedal_ready = false;
+        self.pedal_asked = None;
+        self.pedal_wait = None;
+        self.pi_out = None;
         self.spectrum_asked = None;
         self.spectrum_of = None;
         self.clear_fw_status();

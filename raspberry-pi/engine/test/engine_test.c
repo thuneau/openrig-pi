@@ -75,18 +75,20 @@ int main(int argc, char **argv) {
         CHECK(!a.base.fx[FX_CAB1].enabled && !a.base.fx[FX_CAB2].enabled, "cab block on");
     }
 
-    /* Bypass at level 8 is the dry input at quarter level, on both sides. */
+    /* Bypass at full output level is the dry input, on both sides. */
     int32_t in[PI_BLOCK], out[2 * PI_BLOCK];
+    pi_out_set(0);
     run(100 * MS, 0, &s, NULL);
     double err = 0;
     for (int b = 0; b < 200 * MS; b++) {
         guitar(in); pi_engine_process(in, out); idle();
         for (int i = 0; i < (int)PI_BLOCK; i++) for (int c = 0; c < 2; c++) {
-            double e = fabs(out[2 * i + c] - in[i] * 0.25); if (e > err) err = e;
+            double e = fabs(out[2 * i + c] - in[i]); if (e > err) err = e;
         }
     }
     printf("bypass: largest error %.1f of 8388608\n", err);
     CHECK(err <= 2.0, "bypass is not transparent");
+    pi_out_set(24);
 
     for (unsigned p = 1; p <= 4; p++) {
         pi_engine_command(PI_CMD_PRESET, p);

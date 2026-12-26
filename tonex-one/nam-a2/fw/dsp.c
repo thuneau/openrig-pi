@@ -114,9 +114,14 @@ static uint8_t g_looper_run_pos = 0u;
 
 /* TWO hot zero-wait DTCM NAM A2-Lite engines (e.g. NAM 2 = Pedal Capture -> NAM 1 = Amp Capture,
  * or in single-NAM rigs the spare engine runs zero-gap background prewarm for instant switching!) */
-static nam_a2lite_weights_t g_w[2]     __attribute__((section(".dtcm")));
-static nam_a2lite_state_t   g_st[2]    __attribute__((section(".dtcm")));
-static nam_a2lite_t         g_inst[2]  __attribute__((section(".dtcm")));
+#ifdef OPENRIG_PI
+#define NAM_ENGINES 4 /* 2 and 3 are the NAM pedal's: one plays, the other warms up for a preset change */
+#else
+#define NAM_ENGINES 2
+#endif
+static nam_a2lite_weights_t g_w[NAM_ENGINES]     __attribute__((section(".dtcm")));
+static nam_a2lite_state_t   g_st[NAM_ENGINES]    __attribute__((section(".dtcm")));
+static nam_a2lite_t         g_inst[NAM_ENGINES]  __attribute__((section(".dtcm")));
 static float g_nam_in[DSP_BLOCK_SIZE]  __attribute__((section(".dtcm")));
 static float g_nam_out[DSP_BLOCK_SIZE] __attribute__((section(".dtcm")));
 static float g_buf_l[DSP_BLOCK_SIZE]   __attribute__((section(".dtcm")));
@@ -178,9 +183,9 @@ enum {
 
 static uint8_t  g_nam1_eng       __attribute__((section(".dtcm"))) = 0u;
 static uint8_t  g_nam2_eng       __attribute__((section(".dtcm"))) = 1u;
-static uint8_t  g_eng_valid[2]   __attribute__((section(".dtcm")));
-static uint8_t  g_eng_cap[2]     __attribute__((section(".dtcm")));
-static uint32_t g_eng_hash[2]    __attribute__((section(".dtcm")));
+static uint8_t  g_eng_valid[NAM_ENGINES]   __attribute__((section(".dtcm")));
+static uint8_t  g_eng_cap[NAM_ENGINES]     __attribute__((section(".dtcm")));
+static uint32_t g_eng_hash[NAM_ENGINES]    __attribute__((section(".dtcm")));
 
 static uint8_t  g_sw_state       __attribute__((section(".dtcm"))) = SW_IDLE;
 /* An engine warming up in the background (nam_warm_step, nam_plan.h): before the fade-out, the
@@ -205,7 +210,21 @@ static uint8_t g_sw_set_roles __attribute__((section(".dtcm"))) = 0u; /* the com
 static uint8_t g_sw_eng_of[2] __attribute__((section(".dtcm"))) = { 0u, 1u };
 /* Per-engine DC blocker on the NAM output (nam_dcb.h), indexed like g_inst; seeded settled with
  * the engine's level at silence when its warm-up ends. */
-static nam_dcb_t g_nam_dcb[2] __attribute__((section(".dtcm")));
+static nam_dcb_t g_nam_dcb[NAM_ENGINES] __attribute__((section(".dtcm")));
+#ifdef OPENRIG_PI /* the NAM pedal */
+static uint8_t    g_ped_eng = 2u;    /* the engine it plays on */
+static uint8_t    g_ped_ready;       /* the preset has a capture for it */
+static nam_warm_t g_ped_warm = { NAM_PLAN_NO_ENG, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+static uint8_t    g_ped_pre;         /* g_ped_warm has to finish before the fade-out */
+static uint8_t    g_ped_sw, g_ped_sw_eng, g_ped_sw_ready; /* what the preset change puts in place */
+static uint8_t    g_ped_blk = 0xFFu; /* the block playing it: the first of its type in the chain */
+static uint8_t    g_blk_ped[FX_NUM_BLOCKS]; /* goes with g_blk_cfg */
+static uint8_t    g_aud_ped_ready;   /* these two go with g_aud_fx: the preset fading out */
+static uint8_t    g_aud_ext[FX_NUM_BLOCKS][4];
+static const uint8_t (*g_ext)[4]; /* the extra settings heard now */
+static dsp_state_t g_dsp;
+static float      g_ped_in = 1.0f, g_ped_lo = 1.0f, g_ped_hi = 1.0f, g_ped_dry, g_ped_lp;
+#endif
 static uint16_t g_sw_fade_pos    __attribute__((section(".dtcm"))) = 0u;   /* samples into SW_HOLDZERO */
 static float    g_sw_t           __attribute__((section(".dtcm"))) = 1.0f; /* fade phase (sw_fade.h) */
 static uint8_t  g_cs_step        __attribute__((section(".dtcm"))) = 0u; /* next commit_step() */
@@ -272,6 +291,9 @@ static __attribute__((noinline)) void blk_changes_snap(const fx_block_t *fx) {
         const fx_block_t *f = &fx[b];
         g_blk_on[b]    = f->enabled ? 1.0f : 0.0f;
         g_blk_cfg[b]   = *f;
+#ifdef OPENRIG_PI
+        g_blk_ped[b] = (uint8_t)fx_is_ped((uint8_t)b, f->model, g_dsp.fx_ext_p[b]);
+#endif
         g_blk_prime[b] = f->enabled ? 0u : blk_prime_blocks((uint8_t)b, fx_effective_cat((uint8_t)b, f->model));
     }
 }
@@ -823,6 +845,9 @@ COLD_TEXT static int cap_in_use_by_other(uint8_t idx, int slot) {
         if (g_ps_slots[k].base.nam1_cap_idx == idx || g_ps_slots[k].base.nam2_cap_idx == idx) {
             return 1;
         }
+#ifdef OPENRIG_PI
+        if (preset_ped_cap(g_ps_slots[k].ped_cap1) == idx) return 1;
+#endif
     }
     return 0;
 }
@@ -861,6 +886,15 @@ COLD_TEXT static uint8_t alloc_cap_idx(int slot, int nam_unit, uint8_t exclude) 
     preset_slot_t *s = &g_ps_slots[slot].base;
     uint8_t cur = (nam_unit == 0) ? (uint8_t)slot : s->nam2_cap_idx;
     if (nam_unit == 0 && s->nam1_cap_idx < DSP_CAP_POOL_SIZE) cur = s->nam1_cap_idx;
+#ifdef OPENRIG_PI
+    /* The preset's other captures, whichever unit this is for: never one of theirs. */
+    const uint8_t mine[3] = { s->nam1_cap_idx, s->nam2_cap_idx, preset_ped_cap(g_ps_slots[slot].ped_cap1) };
+    if (nam_unit == 2) cur = mine[2];
+    for (int u = 0; u < 3; u++) if (u != nam_unit && cur == mine[u]) cur = DSP_CAP_NONE;
+#define PED_TAKEN(c) ((c) == mine[2])
+#else
+#define PED_TAKEN(c) 0
+#endif
 
     /* Copy-on-write safety: never overwrite a capture referenced by another slot OR by ANY
      * committed preset on flash (including this slot's own committed copy). */
@@ -872,11 +906,11 @@ COLD_TEXT static uint8_t alloc_cap_idx(int slot, int nam_unit, uint8_t exclude) 
     for (int pass = 0; pass < 2; pass++) {
         /* Prefer secondary pool (150..159), then scan 0..149 for an unreferenced, non-committed slot. */
         for (uint8_t c = (uint8_t)DSP_NUM_SLOTS; c < DSP_CAP_POOL_SIZE; c++) {
-            if (c == exclude || c == s->nam1_cap_idx || c == s->nam2_cap_idx) continue;
+            if (c == exclude || c == s->nam1_cap_idx || c == s->nam2_cap_idx || PED_TAKEN(c)) continue;
             if (!cap_in_use_by_other(c, slot) && !preset_store_cap_in_committed((int)c, -1)) return c;
         }
         for (uint8_t c = 0u; c < (uint8_t)DSP_NUM_SLOTS; c++) {
-            if (c == exclude || c == s->nam1_cap_idx || c == s->nam2_cap_idx) continue;
+            if (c == exclude || c == s->nam1_cap_idx || c == s->nam2_cap_idx || PED_TAKEN(c)) continue;
             if (!cap_in_use_by_other(c, slot) && !preset_store_cap_in_committed((int)c, -1)) return c;
         }
         if (pass == 0 && preset_store_gc() > 0) continue;
@@ -1196,7 +1230,7 @@ int dsp_load_namb_to_slot(int slot, const void *namb_data, uint32_t namb_len, co
 }
 
 int dsp_load_raw_weights_unit_ex(int slot, int nam_unit, const float *weights, int count, const char *name, int silent) {
-    if (!g_ps_slots || !CAP_POOL || slot < 0 || slot >= DSP_NUM_SLOTS || (nam_unit != 0 && nam_unit != 1) || count != DSP_A2LITE_WEIGHTS) return 0;
+    if (!g_ps_slots || !CAP_POOL || slot < 0 || slot >= DSP_NUM_SLOTS || (nam_unit != 0 && nam_unit != 1 && !(NAM_ENGINES > 2 && nam_unit == 2)) || count != DSP_A2LITE_WEIGHTS) return 0;
     /* Reject corrupted/NaN/Inf weights before they ever enter OCRAM2/DTCM! */
     for (int i = 0; i < count; i++) {
         if (!is_finite_f32(weights[i])) return 0;
@@ -1226,6 +1260,10 @@ int dsp_load_raw_weights_unit_ex(int slot, int nam_unit, const float *weights, i
     if (nam_unit == 0) {
         s->nam1_cap_idx = cap_idx;
         if (!silent) s->fx[FX_NAM1].enabled = 1u;
+#ifdef OPENRIG_PI
+    } else if (nam_unit == 2) {
+        g_ps_slots[slot].ped_cap1 = (uint8_t)(cap_idx + 1u);
+#endif
     } else {
         s->nam2_cap_idx = cap_idx;
         if (!silent) s->fx[FX_NAM2].enabled = 1u;
@@ -1235,6 +1273,9 @@ int dsp_load_raw_weights_unit_ex(int slot, int nam_unit, const float *weights, i
         for (int u = 0; u < 2; u++) {
             if (g_eng_cap[u] == cap_idx) g_eng_valid[u] = 0u;
         }
+#ifdef OPENRIG_PI /* the pedal plays on with the old one until the new one is warm */
+        for (int u = 2; u < NAM_ENGINES; u++) if (g_eng_cap[u] == cap_idx) g_eng_cap[u] = DSP_CAP_NONE;
+#endif
     }
     s->valid = SLOT_VALID_MAGIC;
     preset_store_mark_slot_dirty(slot);
@@ -1257,6 +1298,15 @@ void dsp_clear_nam2(int slot) {
     }
     preset_store_mark_slot_dirty(slot);
 }
+
+#ifdef OPENRIG_PI
+void dsp_clear_ped(int slot) {
+    if (!g_ps_slots || slot < 0 || slot >= DSP_NUM_SLOTS || !g_ps_slots[slot].ped_cap1) return;
+    g_ps_slots[slot].ped_cap1 = 0u;
+    preset_store_mark_slot_dirty(slot);
+    if (g_dsp.active_slot == (uint8_t)slot) (void)dsp_reload_live_nam_unit(2);
+}
+#endif
 
 /* Not inlined: its caller dsp_select_slot runs from uncached SDRAM, where this loop took 0.84 ms. */
 __attribute__((noinline)) static uint32_t weights_hash(const float *w) {
@@ -1342,11 +1392,15 @@ COLD_TEXT static void snapshot_old_audio_chain(void) {
     g_aud_nam1_ready = g_dsp.nam1_ready;
     g_aud_nam2_ready = g_dsp.nam2_ready;
     g_aud_out_gain   = master_vol_curve(g_dsp.volume);
+#ifdef OPENRIG_PI
+    g_aud_ped_ready = g_ped_ready;
+    memcpy(g_aud_ext, g_dsp.fx_ext_p, sizeof g_aud_ext);
+#endif
     g_aud_preset_flags = g_dsp.preset_flags;
 }
 
 static int load_nam_unit_fast_nowarm(uint8_t eng, uint8_t cap_idx, uint32_t h) {
-    if (eng > 1u || cap_idx >= DSP_CAP_POOL_SIZE) return 0;
+    if (eng >= NAM_ENGINES || cap_idx >= DSP_CAP_POOL_SIZE) return 0;
     capture_pool_slot_t *cap = &CAP_POOL[cap_idx];
     if (cap->valid != CAP_VALID_MAGIC) return 0;
     if (nam_loader_load(&g_w[eng], cap->weights, DSP_A2LITE_WEIGHTS) != 0) return 0;
@@ -1457,6 +1511,13 @@ COLD_TEXT static int commit_step(void) {
             g_sw_reload_n2 = 0u;
             g_sw_late[1] = 1u;
         }
+#ifdef OPENRIG_PI
+        if (g_ped_sw) {
+            g_ped_eng = g_ped_sw_eng;
+            g_ped_ready = g_ped_sw_ready;
+            g_ped_sw = 0u;
+        }
+#endif
         g_dsp.nam1_ready = g_sw_pending_nam1_ready;
         g_dsp.nam2_ready = g_sw_pending_nam2_ready;
         return 0;
@@ -1606,7 +1667,7 @@ static int nam_warm_step(nam_warm_t *j, uint32_t t0) {
         want -= n;
         if (j->rem == 0u) {
             g_eng_valid[e] = 1u;
-            nam_dcb_seed(&g_nam_dcb[e & 1u], out[n - 1u]);
+            nam_dcb_seed(&g_nam_dcb[e], out[n - 1u]);
         }
         if ((uint32_t)(board_cycles() - t0) >= SW_SLICE_CYC) break;
     }
@@ -1627,6 +1688,17 @@ static void nam_warm_begin(nam_warm_t *j, uint8_t eng, uint8_t cap, uint32_t h, 
 /* SW_PREWARM: the NAM the incoming preset plays, in an engine the old preset isn't playing, while
  * the old preset plays on; when warm, the fade-out starts. */
 static void prewarm_run(uint32_t t0) {
+#ifdef OPENRIG_PI
+    if (g_ped_pre) {
+        int p = nam_warm_step(&g_ped_warm, t0);
+        if (p == 0) return;
+        if (p < 0) g_ped_sw_ready = 0u;
+        g_ped_warm.eng = NAM_PLAN_NO_ENG;
+        g_ped_pre = 0u;
+        if (g_sw_warm.eng == NAM_PLAN_NO_ENG) g_sw_state = SW_FADEOUT;
+        return;
+    }
+#endif
     int r = nam_warm_step(&g_sw_warm, t0);
     if (r == 0) return;
     if (r < 0) {
@@ -1661,11 +1733,18 @@ static int late_arm(void) {
 }
 
 static int late_holding(void) {
+#ifdef OPENRIG_PI
+    if (g_ped_warm.eng != NAM_PLAN_NO_ENG && g_ped_warm.hold) return 1;
+#endif
     return (g_late[0].eng != NAM_PLAN_NO_ENG && g_late[0].hold) ||
            (g_late[1].eng != NAM_PLAN_NO_ENG && g_late[1].hold);
 }
 
 static void late_cancel(void) {
+#ifdef OPENRIG_PI
+    g_ped_warm.eng = NAM_PLAN_NO_ENG;
+    g_ped_pre = 0u;
+#endif
     g_late[0].eng = g_late[1].eng = NAM_PLAN_NO_ENG;
 }
 
@@ -1675,6 +1754,12 @@ static int late_run(uint32_t t0) {
         if (nam_warm_step(&g_late[u], t0) != 0) g_late[u].eng = NAM_PLAN_NO_ENG;
         return 1; /* one job per slice */
     }
+#ifdef OPENRIG_PI
+    if (g_ped_warm.eng != NAM_PLAN_NO_ENG) {
+        if (nam_warm_step(&g_ped_warm, t0) != 0) g_ped_warm.eng = NAM_PLAN_NO_ENG;
+        return 1;
+    }
+#endif
     return 0;
 }
 
@@ -1703,7 +1788,7 @@ int dsp_background_step(void) {
 }
 
 COLD_TEXT static int load_nam_unit_sync(uint8_t eng, uint8_t cap_idx, uint32_t h, int full_prewarm) {
-    if (eng > 1u || cap_idx >= DSP_CAP_POOL_SIZE) return 0;
+    if (eng >= NAM_ENGINES || cap_idx >= DSP_CAP_POOL_SIZE) return 0;
     capture_pool_slot_t *cap = &CAP_POOL[cap_idx];
     if (cap->valid != CAP_VALID_MAGIC) return 0;
     if (nam_loader_load(&g_w[eng], cap->weights, DSP_A2LITE_WEIGHTS) != 0) return 0;
@@ -1725,7 +1810,7 @@ COLD_TEXT static int load_nam_unit_sync(uint8_t eng, uint8_t cap_idx, uint32_t h
         const float *ip[1] = { z };
         float *op[1] = { o };
         nam_a2lite_process(&g_inst[eng], ip, op, 8);
-        nam_dcb_seed(&g_nam_dcb[eng & 1u], o[7]);
+        nam_dcb_seed(&g_nam_dcb[eng], o[7]);
     }
     g_eng_valid[eng] = 1u;
     g_eng_cap[eng]   = cap_idx;
@@ -1861,8 +1946,53 @@ COLD_TEXT static void nam_switch_plan_apply(const preset_slot_t *s, const fx_blo
     }
 }
 
+#ifdef OPENRIG_PI
+static int ped_block_plays(const fx_block_t *fx, const uint8_t ext[][4]) {
+    for (int b = 0; b < FX_NUM_BLOCKS; b++) if (fx[b].enabled && fx_is_ped((uint8_t)b, fx[b].model, ext[b])) return 1;
+    return 0;
+}
+static int ped_holds(uint8_t e, uint8_t cap, uint32_t h) {
+    const uint8_t c = g_eng_cap[e];
+    if (!g_eng_valid[e] || g_eng_hash[e] != h || c >= DSP_CAP_POOL_SIZE || CAP_POOL[c].valid != CAP_VALID_MAGIC) return 0;
+    return c == cap || weights_equal(CAP_POOL[c].weights, CAP_POOL[cap].weights);
+}
+/* The NAM pedal's part of a preset change, after the amps' (nam_switch_plan_apply). It has two engines of
+ * its own, so whatever the amps do, the new capture warms in the one that isn't heard while the old preset
+ * plays on. Only a change that cuts into the last one has nothing playing: then the output waits. */
+COLD_TEXT static void ped_plan(int slot, const fx_block_t *fx_new, const uint8_t ext_new[][4]) {
+    const uint8_t cap = preset_ped_cap(g_ps_slots[slot].ped_cap1);
+    const int want = cap < DSP_CAP_POOL_SIZE && CAP_POOL[cap].valid == CAP_VALID_MAGIC;
+    const int cut_in = g_sw_state == SW_COMMIT;
+    g_ped_sw = 1u;
+    g_ped_sw_eng = g_ped_eng;
+    g_ped_sw_ready = (uint8_t)want;
+    if (!want) return;
+    const uint32_t h = weights_hash(CAP_POOL[cap].weights);
+    const int heard = !cut_in && g_aud_ped_ready && g_eng_valid[g_ped_eng] && ped_block_plays(g_aud_fx, g_aud_ext);
+    const uint8_t spare = (uint8_t)(g_ped_eng ^ 1u);
+    int holds = ped_holds(g_ped_eng, cap, h);
+    if (holds && heard) return; /* plays on */
+    uint8_t e = holds && !heard ? g_ped_eng : spare;
+    if (e == spare) holds = ped_holds(spare, cap, h);
+    g_ped_sw_eng = e;
+    const int plays = ped_block_plays(fx_new, ext_new);
+    nam_warm_begin(&g_ped_warm, e, cap, h, (uint8_t)!holds);
+    if (plays && cut_in) g_ped_warm.hold = 1u;
+    else if (plays) {
+        g_ped_pre = 1u;
+        g_sw_state = SW_PREWARM;
+    }
+}
+static void ped_load_sync(int slot) {
+    const uint8_t cap = preset_ped_cap(g_ps_slots[slot].ped_cap1);
+    const int want = CAP_POOL && cap < DSP_CAP_POOL_SIZE && CAP_POOL[cap].valid == CAP_VALID_MAGIC;
+    g_ped_sw = 0u;
+    g_ped_ready = want ? (uint8_t)load_nam_unit_sync(g_ped_eng, cap, weights_hash(CAP_POOL[cap].weights), 1) : 0u;
+}
+#endif
+
 int dsp_reload_live_nam_unit(int nam_unit) {
-    if (!g_ps_slots || (nam_unit != 0 && nam_unit != 1)) return 0;
+    if (!g_ps_slots || (nam_unit != 0 && nam_unit != 1 && !(NAM_ENGINES > 2 && nam_unit == 2))) return 0;
     preset_slot_t *s = &g_ps_slots[g_dsp.active_slot].base;
     if (s->valid != SLOT_VALID_MAGIC) return 0;
 
@@ -1875,6 +2005,9 @@ int dsp_reload_live_nam_unit(int nam_unit) {
         g_sw_state = SW_IDLE;
         g_sw_warm.eng = NAM_PLAN_NO_ENG;
         g_sw_set_roles = 0u;
+#ifdef OPENRIG_PI
+        if (nam_unit == 2) ped_load_sync(g_dsp.active_slot); else
+#endif
         if (nam_unit == 0) {
             g_dsp.nam1_ready = want ? (uint8_t)load_nam_unit_sync(g_nam1_eng & 1u, cap, h, 1) : 0u;
         } else {
@@ -1882,6 +2015,9 @@ int dsp_reload_live_nam_unit(int nam_unit) {
         }
     } else {
         nam_switch_plan_apply(s, g_dsp.fx, 0);
+#ifdef OPENRIG_PI
+        ped_plan(g_dsp.active_slot, g_dsp.fx, g_dsp.fx_ext_p);
+#endif
     }
     return 1;
 }
@@ -1906,8 +2042,14 @@ int dsp_select_slot(int slot) {
         g_nam2_eng = 1u;
         g_dsp.nam1_ready = want_nam1 ? (uint8_t)load_nam_unit_sync(0u, s->nam1_cap_idx, h1, 1) : 0u;
         g_dsp.nam2_ready = want_nam2 ? (uint8_t)load_nam_unit_sync(1u, s->nam2_cap_idx, h2, 1) : 0u;
+#ifdef OPENRIG_PI
+        ped_load_sync(slot);
+#endif
     } else {
         nam_switch_plan_apply(s, s->fx, 1);
+#ifdef OPENRIG_PI
+        ped_plan(slot, s->fx, g_ps_slots[slot].fx_ext_p);
+#endif
     }
 
     g_dsp.active_slot = (uint8_t)slot;
@@ -2150,6 +2292,9 @@ int dsp_clear_slot(int slot) {
     g_ps_slots[slot].rev_ext = REV_EXT_DEFAULT;
     g_ps_slots[slot].flags = 0u;
     g_ps_slots[slot].looper_pos = 0u;
+#ifdef OPENRIG_PI
+    g_ps_slots[slot].ped_cap1 = 0u;
+#endif
     memset(g_ps_slots[slot].fx_out_vol, 0, sizeof(g_ps_slots[slot].fx_out_vol));
     memset(g_ps_slots[slot].fx_ext_p, 0, sizeof(g_ps_slots[slot].fx_ext_p));
     tempo_slot_clear(slot);
@@ -2190,6 +2335,11 @@ int dsp_clone_slot(int src_slot, int dst_slot) {
     /* Allocate all required destination pool entries BEFORE mutating dst_slot so any pool-full
      * failure returns 0 cleanly with zero partial references or OOB indexing. */
     uint8_t cap1 = DSP_CAP_NONE, cap2 = DSP_CAP_NONE;
+#ifdef OPENRIG_PI
+    const uint8_t src_ped = preset_ped_cap(g_ps_slots[src_slot].ped_cap1);
+    const int need_ped = src_ped < DSP_CAP_POOL_SIZE && CAP_POOL[src_ped].valid == CAP_VALID_MAGIC;
+    uint8_t ped = DSP_CAP_NONE;
+#endif
     uint8_t ir1  = CAB_IR_NONE,  tail = CAB_IR_NONE, ir2 = CAB_IR_NONE;
     if (need_cap1) {
         cap1 = alloc_cap_idx(dst_slot, 0, DSP_CAP_NONE);
@@ -2199,6 +2349,16 @@ int dsp_clone_slot(int src_slot, int dst_slot) {
         cap2 = alloc_cap_idx(dst_slot, 1, cap1);
         if (cap2 == DSP_CAP_NONE || cap2 >= DSP_CAP_POOL_SIZE) return 0;
     }
+#ifdef OPENRIG_PI
+    if (need_ped) {
+        /* all three have to differ: hold cap2 while looking */
+        const uint8_t keep = g_ps_slots[dst_slot].base.nam2_cap_idx;
+        if (need_cap2) g_ps_slots[dst_slot].base.nam2_cap_idx = cap2;
+        ped = alloc_cap_idx(dst_slot, 2, cap1);
+        g_ps_slots[dst_slot].base.nam2_cap_idx = keep;
+        if (ped >= DSP_CAP_POOL_SIZE) return 0;
+    }
+#endif
     if (need_ir1) {
         ir1 = alloc_ir_idx(dst_slot, 0, CAB_IR_NONE);
         if (ir1 == CAB_IR_NONE || ir1 >= CAB_IR_POOL_SIZE) return 0;
@@ -2246,6 +2406,14 @@ int dsp_clone_slot(int src_slot, int dst_slot) {
         CAP_POOL[cap2] = CAP_POOL[src_nam2];
         dst->nam2_cap_idx = cap2;
     }
+#ifdef OPENRIG_PI
+    g_ps_slots[dst_slot].ped_cap1 = 0u;
+    if (need_ped) {
+        CAP_POOL[ped] = CAP_POOL[src_ped];
+        g_ps_slots[dst_slot].ped_cap1 = (uint8_t)(ped + 1u);
+        preset_store_mark_cap_dirty(ped);
+    }
+#endif
     if (need_ir1) {
         IR_POOL[ir1] = IR_POOL[src_cab1];
         dst->cab1_ir_idx = ir1;
@@ -3443,8 +3611,13 @@ COLD_TEXT int dsp_get_slot_asset_info(int slot, uint8_t kind, uint8_t *flags_out
     const preset_slot_t *s = &g_ps_slots[slot].base;
     if (s->valid != SLOT_VALID_MAGIC) return 0;
 
+#ifdef OPENRIG_PI
+    if (kind == 0u || kind == 1u || kind == DSP_ASSET_PED) {
+        uint8_t idx = (kind == 0u) ? s->nam1_cap_idx : (kind == 1u) ? s->nam2_cap_idx : preset_ped_cap(g_ps_slots[slot].ped_cap1);
+#else
     if (kind == 0u || kind == 1u) {
         uint8_t idx = (kind == 0u) ? s->nam1_cap_idx : s->nam2_cap_idx;
+#endif
         if (!CAP_POOL || idx >= DSP_CAP_POOL_SIZE || CAP_POOL[idx].valid != CAP_VALID_MAGIC) return 0;
         if (flags_out) *flags_out = 0x01u;
         if (len_out)   *len_out   = (uint32_t)(DSP_A2LITE_WEIGHTS * sizeof(float));
@@ -3675,6 +3848,13 @@ void dsp_init(void) {
     g_dsp.stomp_lock_mask    = 0u; /* No blocks stomp-locked by default */
     g_eng_valid[0] = g_eng_valid[1] = 0u;
     g_eng_cap[0] = g_eng_cap[1] = DSP_CAP_NONE;
+#ifdef OPENRIG_PI
+    g_eng_valid[2] = g_eng_valid[3] = 0u;
+    g_eng_cap[2] = g_eng_cap[3] = DSP_CAP_NONE;
+    g_ped_eng = 2u;
+    g_ped_ready = g_ped_sw = 0u;
+    g_ext = (const uint8_t (*)[4])g_dsp.fx_ext_p;
+#endif
     g_sw_state      = SW_IDLE;
     g_sw_warm.eng   = NAM_PLAN_NO_ENG;
     g_sw_set_roles  = 0u;
@@ -3828,6 +4008,40 @@ static void run_nam_block(int unit, int nam_idx, float l[DSP_BLOCK_SIZE], float 
     }
 }
 
+#ifdef OPENRIG_PI
+/* The NAM pedal. p0 = input gain as on a NAM amp (64 = 0 dB), p1 = tone, a tilt around 700 Hz (64 = flat,
+ * +/-9 dB), p2 = level (64 = 0 dB, up to +15), p3 = clean signal mixed in (127 = only that). */
+static void run_ped(float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b) {
+    const float in_t = input_gain_curve((float)b->p[0] * (1.0f / 127.0f));
+    const float dry_t = (float)b->p[3] * (1.0f / 127.0f);
+    const float tilt = db_to_lin_fast(((float)b->p[1] - 64.0f) * (9.0f / 63.0f));
+    const float lvl = fx_curve_drive_unity_lvl(b->p[2], 1.0f);
+    const float hi_t = lvl * tilt, lo_t = lvl / tilt;
+    float x[DSP_BLOCK_SIZE], in[DSP_BLOCK_SIZE], out[DSP_BLOCK_SIZE];
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        g_ped_in += 0.004f * (in_t - g_ped_in);
+        x[i] = 0.5f * (l[i] + r[i]);
+        in[i] = x[i] * g_ped_in;
+    }
+    const float *ip[1] = { in };
+    float *op[1] = { out };
+    nam_a2lite_process(&g_inst[g_ped_eng], ip, op, DSP_BLOCK_SIZE);
+    nam_dcb_run(&g_nam_dcb[g_ped_eng], out, DSP_BLOCK_SIZE);
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        g_ped_lo += 0.004f * (lo_t - g_ped_lo);
+        g_ped_hi += 0.004f * (hi_t - g_ped_hi);
+        g_ped_dry += 0.004f * (dry_t - g_ped_dry);
+        g_ped_lp += 0.0876f * (out[i] - g_ped_lp);
+        const float wet = g_ped_lp * g_ped_lo + (out[i] - g_ped_lp) * g_ped_hi;
+        l[i] = r[i] = wet + g_ped_dry * (x[i] - wet);
+    }
+}
+static int ped_playable(void) {
+    const int ready = (g_sw_state == SW_PREWARM || g_sw_state == SW_FADEOUT) ? g_aud_ped_ready : g_ped_ready;
+    return ready && g_eng_valid[g_ped_eng] && g_ped_warm.eng != g_ped_eng;
+}
+#endif
+
 static inline float smoothstep_01(float t) {
     if (t <= 0.0f) return 0.0f;
     if (t >= 1.0f) return 1.0f;
@@ -3938,13 +4152,21 @@ static int blk_change_step(uint8_t blk, uint8_t cat, float bl[DSP_BLOCK_SIZE], f
         return 0;
     }
     float tgt = fb->enabled ? 1.0f : 0.0f;
+#ifdef OPENRIG_PI
+    const uint8_t ped = (uint8_t)fx_is_ped(blk, fb->model, g_ext[blk]);
+    if (g_blk_cfg[blk].model != fb->model || g_blk_ped[blk] != ped) {
+#else
     if (g_blk_cfg[blk].model != fb->model) {
+#endif
         uint8_t was = fx_effective_cat(blk, g_blk_cfg[blk].model);
         if (g_blk_on[blk] > 0.0f && was == cat) {
             tgt = 0.0f; /* out on the old type and its settings first */
         } else {        /* silent (or another effect, whose state is gone): take the new one */
             g_blk_on[blk]    = 0.0f;
             g_blk_cfg[blk]   = *fb;
+#ifdef OPENRIG_PI
+            g_blk_ped[blk]   = ped;
+#endif
             g_blk_prime[blk] = blk_prime_blocks(blk, cat);
         }
     } else {
@@ -4034,7 +4256,15 @@ static __attribute__((noinline)) void run_block_body(uint8_t blk, uint8_t cat, u
     case FXCAT_COMP:   fx_process_comp(sidx, bl, br, fb); break;
     case FXCAT_PITCH:  fx_process_pitch(sidx, inst, bl, br, fb); break;
     case FXCAT_FILTER: fx_process_filter(sidx, bl, br, fb); break;
-    case FXCAT_DRIVE:  fx_process_drive(sidx, bl, br, fb); break;
+    case FXCAT_DRIVE:
+#ifdef OPENRIG_PI
+        if (g_blk_ped[blk]) { /* without its capture, or as a second one, it passes the signal on */
+            if (blk == g_ped_blk && ped_playable()) run_ped(bl, br, fb);
+            break;
+        }
+#endif
+        fx_process_drive(sidx, bl, br, fb);
+        break;
     case FXCAT_DRIVE2: {
         uint8_t sub = fx_sub_model(fb->model);
         if (cold_code_ready() && sub == FXDRV2_BITCRUSH)  fx_v16_process_bitcrusher(sidx, bl, br, fb);
@@ -4058,9 +4288,11 @@ static __attribute__((noinline)) void run_block_body(uint8_t blk, uint8_t cat, u
         break;
     case FXCAT_REVERB:
         g_last_rev_cfg[inst] = *fb;
-        fx_reverb_set_ext_p(inst, g_dsp.fx_ext_p[blk][0], g_dsp.fx_ext_p[blk][1]);
 #ifdef OPENRIG_PI
-        fx_reverb_set_alg(inst, g_dsp.fx_ext_p[blk][2], g_dsp.fx_ext_p[blk][3]);
+        fx_reverb_set_ext_p(inst, g_ext[blk][0], g_ext[blk][1]);
+        fx_reverb_set_alg(inst, g_ext[blk][2], g_ext[blk][3]);
+#else
+        fx_reverb_set_ext_p(inst, g_dsp.fx_ext_p[blk][0], g_dsp.fx_ext_p[blk][1]);
 #endif
         fx_process_reverb_trails(inst, bl, br, fb, g_dsp.bypass ? 0 : 1);
         break;
@@ -4211,9 +4443,11 @@ static __attribute__((noinline)) void run_single_block(uint8_t blk, float bl[DSP
 }
 
 #ifdef OPENRIG_PI
-/* The capture that NAM 1 (0) or NAM 2 (1) can really play now, by its checksum here; 0 = none. */
+/* The capture that NAM 1 (0), NAM 2 (1) or the NAM pedal (2) can really play now, by its checksum here;
+ * 0 = none. */
 uint32_t dsp_pi_plays(int unit) {
-    uint8_t e = unit ? g_nam2_eng : g_nam1_eng;
+    uint8_t e = unit == 2 ? g_ped_eng : unit ? g_nam2_eng : g_nam1_eng;
+    if (unit == 2) { if (!ped_playable()) return 0u; } else
     if (!(unit ? g_dsp.nam2_ready : g_dsp.nam1_ready) || !g_eng_valid[e] || !nam_engine_playable(e)) return 0u;
     if (g_eng_cap[e] >= DSP_CAP_POOL_SIZE) return 0u;
     uint32_t crc = 0u;
@@ -4272,6 +4506,14 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
     uint8_t nam2_ok             = use_old ? g_aud_nam2_ready : g_dsp.nam2_ready;
     float out_gain_tgt          = use_old ? g_aud_out_gain   : master_vol_curve(g_dsp.volume);
     fx_set_preset_flags(use_old ? g_aud_preset_flags : g_dsp.preset_flags);
+#ifdef OPENRIG_PI
+    g_ext = (const uint8_t (*)[4])(use_old ? g_aud_ext : g_dsp.fx_ext_p);
+    g_ped_blk = 0xFFu;
+    for (int i = 0; i < FX_NUM_BLOCKS && g_ped_blk == 0xFFu; i++) {
+        const uint8_t b = ord_arr[i];
+        if (b < FX_NUM_BLOCKS && fx_is_ped(b, fx_arr[b].model, g_ext[b])) g_ped_blk = b;
+    }
+#endif
 
     /* Switch fade (sw_fade.h): down on SW_FADEOUT, held at 0.0 while committing / holding, up
      * otherwise (SW_PREWARM included, so a fade-in cut short by the next switch still finishes). */
@@ -4299,6 +4541,13 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
      *   pre[i]  part applied before Delay/Reverb (1.0 when the volume stays at the output);
      *   pre_env = pre * switch fade, applied at the first Delay/Reverb (or at the end if none). */
     float og_env[DSP_BLOCK_SIZE], pre_gain[DSP_BLOCK_SIZE], pre_env[DSP_BLOCK_SIZE];
+#ifdef OPENRIG_PI
+    /* A drive or an amp behind a Delay / Reverb: fading what goes into those isn't enough, it sounds on
+     * until it is cut off. Then the output fades too, tails included, until the new preset is up. */
+    static uint8_t g_fade_all;
+    if (g_sw_state == SW_IDLE) g_fade_all = 0u;
+    else if (g_sw_state == SW_FADEOUT && !volume_before_time_fx(fx_arr, ord_arr, lane_arr, sp, 1)) g_fade_all = 1u;
+#endif
     int   vol_const = 0;
     float pre_c = 1.0f, post_c = 1.0f;
     {
@@ -4325,7 +4574,11 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
                 pre_gain[i] = pre;
                 pre_env[i]  = do_pre_fade ? pre * fade_env[i] : pre;
                 /* Trails off: the switch fade covers the whole wet signal, Delay / Reverb included */
+#ifdef OPENRIG_PI
+                if (do_pre_fade && (!g_dsp.trails_en || g_fade_all)) og_env[i] *= fade_env[i];
+#else
                 if (do_pre_fade && !g_dsp.trails_en) og_env[i] *= fade_env[i];
+#endif
             }
             g_out_gain_slew  = og;
             g_vol_split_slew = sp_s;

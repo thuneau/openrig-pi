@@ -45,6 +45,26 @@ pub const DELAY_MODELS: [&str; 8] =
 pub const LUSH_REVERBS: [(u8, &str); 6] =
     [(0, "Lush Hall"), (5, "Lush Plate"), (3, "Lush Room"), (6, "Lush Bloom"), (4, "Lush Choir"), (7, "Lush Sky")];
 
+/// The Pi's NAM pedal: the first Drive type (a ToneX plays that one instead) with this as its third
+/// extra setting. It plays a capture of its own.
+pub const EXTRA_NAM_PEDAL: u8 = 1;
+
+pub fn is_nam_pedal(block: usize, model: u8, extra: [u8; 4]) -> bool {
+    extra[2] == EXTRA_NAM_PEDAL && model & 7 == 0 && crate::tonex::fx_effective_block(block, model) == crate::tonex::FX_DRIVE
+}
+
+/// Its Tone (a tilt, dB of treble against bass / 2) and Level knobs in dB; `None`: silent.
+pub fn nam_pedal_tone_db(knob: u8) -> f32 {
+    (f32::from(knob.min(127)) - 64.0) * 9.0 / 63.0
+}
+pub fn nam_pedal_level_db(knob: u8) -> Option<f32> {
+    match knob.min(127) {
+        0 => None,
+        k @ 1..=64 => Some(40.0 * (f32::from(k) / 64.0).log10()),
+        k => Some(f32::from(k - 64) * 15.0 / 63.0),
+    }
+}
+
 /// Which of [`LUSH_REVERBS`] a reverb of type `sub` with these extra settings is.
 pub fn lush_reverb(sub: u8, extra: [u8; 4]) -> Option<usize> {
     let i = (extra[2] as usize).checked_sub(1)?;

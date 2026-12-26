@@ -173,6 +173,7 @@ typedef struct {
     fx_block_t more_fx[DISK_MORE];
     uint16_t more_eq_mask, more_dyneq_mask;
     eq_ext_cfg_t more_eq[DISK_MORE]; dyneq_cfg_t more_dyneq[DISK_MORE];
+    uint32_t ped_crc; uint8_t ped_cap1; /* v0.19; 0 when an older version saved the preset */
 } ps_disk_t;
 /* Where v0.17 and everything before it had these. */
 _Static_assert(offsetof(ps_disk_t, order) == 59 && offsetof(ps_disk_t, lane) == 73 && offsetof(ps_disk_t, fx) == 120, "old preset layout");
@@ -186,6 +187,10 @@ _Static_assert(offsetof(ps_disk_t, more_magic) == 1132 && sizeof(ps_disk_t) <= P
 #define LISTS(X) X(lane, base.block_lane) X(fx, base.fx) X(div, tempo.div) X(vol, fx_out_vol) X(ext, fx_ext_p)
 static uint8_t g_disk_tmp[PRESET_V2_SLOT_BYTES] __attribute__((aligned(8)));
 
+COLD_TEXT static uint32_t ps_ped_crc(uint8_t cap1) {
+    const capture_pool_slot_t *c = preset_store_cap(preset_ped_cap(cap1));
+    return c ? g_ops.crc32((const uint8_t *)c->weights, sizeof c->weights) : 0u;
+}
 COLD_TEXT static uint32_t ps_disk_crc(const uint8_t *d) { return g_ops.crc32(d, PRESET_V2_SLOT_BYTES - 4u); }
 
 /* `r` as it is in memory -> as it goes to the card, in place, with its checksum. */
@@ -213,6 +218,8 @@ COLD_TEXT static void ps_to_disk(preset_v2_t *r) {
     memcpy(d->more_eq, &m->blk_eq[DISK_SLOTS], sizeof d->more_eq);
     memcpy(d->more_dyneq, &m->blk_dyneq[DISK_SLOTS], sizeof d->more_dyneq);
     d->more_magic = DISK_MAGIC;
+    d->ped_cap1 = m->ped_cap1;
+    d->ped_crc = ps_ped_crc(m->ped_cap1);
     const uint32_t c = ps_disk_crc((const uint8_t *)r);
     memcpy((uint8_t *)r + PRESET_V2_SLOT_BYTES - 4u, &c, 4u);
 }
@@ -246,6 +253,8 @@ COLD_TEXT static int ps_from_disk(preset_v2_t *r) {
 #define X(a, b) memcpy(&r->b[DISK_BLOCKS], d->more_##a, sizeof d->more_##a);
         LISTS(X)
 #undef X
+        r->ped_cap1 = d->ped_cap1;
+        r->ped_crc = d->ped_crc;
         r->blk_eq_mask |= (uint16_t)(d->more_eq_mask << DISK_SLOTS);
         r->blk_dyneq_mask |= (uint16_t)(d->more_dyneq_mask << DISK_SLOTS);
         memcpy(&r->blk_eq[DISK_SLOTS], d->more_eq, sizeof d->more_eq);
@@ -850,6 +859,15 @@ COLD_TEXT int preset_store_load_or_migrate(int from_flash, int legacy_ok) {
             }
             memcpy(&g_ps.caps[c], g_ps.sec_buf, sizeof(capture_pool_slot_t));
         }
+#ifdef OPENRIG_PI
+        /* A version without the NAM pedal doesn't know its capture is in use and may have put another one
+         * there since: then this preset has none. */
+        for (int s = 0; s < DSP_NUM_SLOTS; s++) {
+            preset_v2_t *r = &g_ps.slots[s];
+            const capture_pool_slot_t *c = preset_store_cap(preset_ped_cap(r->ped_cap1));
+            if (r->ped_cap1 && (!c || !c->valid || g_ops.crc32((const uint8_t *)c->weights, sizeof c->weights) != r->ped_crc)) r->ped_cap1 = 0u;
+        }
+#endif
         for (int ir = 0; ir < (int)CAB_IR_POOL_SIZE; ir++) {
             if (!ps_bit_get(h.ir_valid_bits, ir)) continue;
             uint32_t len = (uint32_t)sizeof(cab_ir_pool_slot_t) + 4u;
@@ -975,6 +993,9 @@ COLD_TEXT static void ps_mark_rec_assets(const preset_v2_t *rec,
     uint8_t c2 = rec->base.nam2_cap_idx;
     if (c1 < DSP_CAP_POOL_SIZE) cap_refs[c1]++;
     if (c2 < DSP_CAP_POOL_SIZE) cap_refs[c2]++;
+#ifdef OPENRIG_PI
+    if (preset_ped_cap(rec->ped_cap1) < DSP_CAP_POOL_SIZE) cap_refs[preset_ped_cap(rec->ped_cap1)]++;
+#endif
     uint8_t i1 = rec->base.cab1_ir_idx;
     uint8_t i2 = rec->base.cab2_ir_idx;
     if (i1 < CAB_IR_POOL_SIZE) {
@@ -1305,6 +1326,9 @@ COLD_TEXT void preset_store_cap_refcounts(uint16_t out_refs[DSP_CAP_POOL_SIZE]) 
         uint8_t c2 = g_ps.slots[s].base.nam2_cap_idx;
         if (c1 < DSP_CAP_POOL_SIZE) out_refs[c1]++;
         if (c2 < DSP_CAP_POOL_SIZE) out_refs[c2]++;
+#ifdef OPENRIG_PI
+        if (preset_ped_cap(g_ps.slots[s].ped_cap1) < DSP_CAP_POOL_SIZE) out_refs[preset_ped_cap(g_ps.slots[s].ped_cap1)]++;
+#endif
     }
 }
 

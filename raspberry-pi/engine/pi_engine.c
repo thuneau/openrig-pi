@@ -22,7 +22,8 @@ static const uint8_t k_block[8] = {
     FX_GATE, FX_COMP, FX_DRIVE, FX_NAM1, FX_CAB1, FX_MOD, FX_DELAY, FX_REVERB
 };
 static float    g_level_now;
-static uint32_t g_level = 8u; /* of 16; 8 = quarter level, the safe start v0.1 to v0.4 used */
+static uint32_t g_out_cut;     /* half dB below full scale */
+static float    g_out_gain;    /* the same as a factor */
 static uint32_t g_ticks;
 
 /* Denormals to zero and default NaN, as the pedal sets its FPU. Per core: call on the DSP core. */
@@ -33,6 +34,26 @@ void pi_fpu_setup(void) {
     c |= (1u << 24) | (1u << 25);
     __asm__ volatile("msr fpcr, %0\n isb" :: "r"(c));
 #endif
+}
+
+uint32_t pi_out_cut(void) { return g_out_cut; }
+void pi_out_set(uint32_t cut) {
+    if (cut > 120u) cut = PI_OUT_OFF;
+    float g = 1.0f;
+    for (uint32_t i = 0; i < cut; i++) g *= 0.944060876f; /* -0.5 dB */
+    g_out_gain = cut == PI_OUT_OFF ? 0.0f : g;
+    g_out_cut = cut;
+}
+/* Up to v0.18 the level was 0 to 16 32nds. That number is still kept next to the new one, for going back
+ * to such a version, and it is what the signed network command sends. */
+static uint32_t old_level(void) {
+    const float v = g_out_gain * 32.0f + 0.5f;
+    return v < 16.0f ? (uint32_t)v : 16u;
+}
+static void set_old_level(uint32_t v) {
+    uint32_t cut = 0u;
+    for (float g = 32.0f; g > (float)v * 1.029f && cut < 120u; cut++) g *= 0.944060876f;
+    pi_out_set(v ? cut : PI_OUT_OFF);
 }
 
 /* The same capture in both sizes on presets 1 and 2, everything else equal. The capture holds its
@@ -60,9 +81,9 @@ static void test_capture_presets(void) {
 
 /* The Pi's own settings, in the store's sector for them. Kept once they have settled for 3 seconds. */
 #define OWN_MAGIC 0x31495052u /* "RPI1" */
-typedef struct { uint32_t magic; uint8_t level, slot, spare[2]; uint32_t crc; } own_t;
+typedef struct { uint32_t magic; uint8_t level, slot, out /* the level now, + 1; 0: only the old one */, spare; uint32_t crc; } own_t;
 static own_t own_now(void) {
-    own_t o = { OWN_MAGIC, (uint8_t)g_level, dsp_state()->active_slot, { 0u, 0u }, 0u };
+    own_t o = { OWN_MAGIC, (uint8_t)old_level(), dsp_state()->active_slot, (uint8_t)(g_out_cut + 1u), 0u, 0u };
     o.crc = qspi_crc32((const uint8_t *)&o, (uint32_t)offsetof(own_t, crc));
     return o;
 }
@@ -70,7 +91,9 @@ static void own_restore(void) {
     own_t o;
     memcpy(&o, pi_store_sector(PI_OWN_SECTOR), sizeof o);
     if (o.magic != OWN_MAGIC || o.crc != qspi_crc32((const uint8_t *)&o, (uint32_t)offsetof(own_t, crc))) return;
-    if (o.level <= 16u) g_level = o.level;
+    /* v0.18 and before set `out` to 0, so what they saved last counts. */
+    if (o.out) pi_out_set(o.out - 1u);
+    else if (o.level <= 16u) set_old_level(o.level);
     if (o.slot != dsp_state()->active_slot && dsp_slot_is_valid(o.slot)) (void)dsp_select_slot(o.slot);
 }
 static void own_tick(void) { /* 100 Hz */
@@ -83,6 +106,7 @@ static void own_tick(void) { /* 100 Hz */
 
 int pi_engine_init(void *pool, size_t bytes) {
     pi_fpu_setup();
+    pi_out_set(24u); /* -12 dB: a quiet start until someone turns it up */
     memset(pool, 0, bytes);
     size_t full = (pi_full_bytes() + 63u) & ~(size_t)63u;
     pi_full_init(pool);
@@ -107,7 +131,7 @@ int pi_engine_init(void *pool, size_t bytes) {
         st->bypass = 0u;
     }
     pi_store_settle();
-    g_level_now = (float)g_level * (1.0f / 32.0f);
+    g_level_now = g_out_gain;
     return 1;
 }
 
@@ -123,7 +147,7 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
         hot[i] = x[i] * HDR_ADC_GAIN;
     }
     dsp_process_hw_block(hot, x, l, r);
-    const float target = (float)g_level * (1.0f / 32.0f);
+    const float target = g_out_gain;
     for (unsigned i = 0; i < PI_BLOCK; i++) {
         float d = target - g_level_now;
         if (d > SMOOTH) d = SMOOTH; else if (d < -SMOOTH) d = -SMOOTH;
@@ -173,7 +197,11 @@ void pi_engine_command(unsigned op, unsigned v) {
         sp.enabled = 1u; /* side by side */
         dsp_set_split_cfg(&sp, lanes);
     }
-    else if (op == PI_CMD_LEVEL && v <= 16u) g_level = v;
+    else if (op == PI_CMD_LEVEL && v <= 16u) set_old_level(v);
+    else if (op == PI_CMD_OUT) {
+        if (v) pi_out_set(g_out_cut == PI_OUT_OFF ? 120u : g_out_cut > 2u ? g_out_cut - 2u : 0u);
+        else pi_out_set(g_out_cut + 2u);
+    }
     else if (op == PI_CMD_MIX && v <= 127u) { dsp_set_fx_param(FX_REVERB, 2u, (uint8_t)v); pi_main_blocks_changed(); }
     else if (op == PI_CMD_BYPASS && v <= 1u) pi_main_param(PARAM_BYPASS, v ? 127u : 0u);
     else if (op >= PI_CMD_GATE && op <= PI_CMD_REVERB && v <= 1u) {
@@ -188,9 +216,10 @@ void pi_engine_status(pi_status_t *o) {
     for (unsigned i = 0; i < 8u; i++) if (st->fx[k_block[i]].enabled) c |= 1u << i;
     c |= (uint32_t)(st->active_slot & 3u) << 8;
     if (st->bypass) c |= 1u << 10;
-    c |= g_level << 12;
+    c |= old_level() << 12;
     c |= (uint32_t)(st->fx[FX_REVERB].p[2] & 127u) << 17;
     o->control = c;
+    o->out_cut = g_out_cut;
     o->nam_ready = 0u;
     if (st->nam1_ready) {
         const preset_v2_t *ps = preset_store_slot(st->active_slot);

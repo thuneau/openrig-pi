@@ -57,6 +57,7 @@ fn sanitize_paths(tonex: &mut TonexManager) {
         for slot in &mut sl.slots {
             clean(&mut slot.capture_path, "Captures");
             clean(&mut slot.nam2_capture_path, "Captures");
+            clean(&mut slot.pedal_capture_path, "Captures");
             clean(&mut slot.cab1_ir_path, "IRs");
             clean(&mut slot.cab2_ir_path, "IRs");
         }

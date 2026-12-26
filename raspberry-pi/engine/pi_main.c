@@ -5,6 +5,7 @@
 #include "pi_nam_full.h"
 #include "pi_store.h"
 #include "pi_riff.h"
+#include "pi_engine.h"
 #include <string.h>
 /* Reads the pedal's boot flash at its fixed address. Must stay unused: see pi_main_init. */
 /* Its linker names, which a Linux test program has too. Only that unused code reads them. */
@@ -203,6 +204,9 @@ static int controller_step(void) {
  *   5D 02 <crc32 5x7 bits>                  the pieces make this capture -> 5D 02 <0 stored, 1 bad, 2 no room>
  *   5D 03 <crc32 5x7 bits>                  is it here already? -> 5D 03 <0 yes, 1 no>
  *   5D 06 <1 or 0>                          the app is learning a control: what it plays must not run
+ *   5D 09 <preset 2x7 bits, 7F 7F = playing> the NAM pedal's capture? -> 5D 09 <preset 2x7> <there> <name>
+ *   5D 0A <preset 2x7 bits>                 take that capture out -> as 09
+ *   5D 0B [half dB below full, 7F = off]    output level -> 5D 0B <level>, sent by itself when it changes
  *   5D 07 ...                               the riff recorder (pi_riff.c)
  * An A2-Full capture is stored first, then loaded like any other: the app sends its handle
  * (pi_nam_full.h) through the ordinary upload. */
@@ -210,21 +214,46 @@ static int controller_step(void) {
 static uint8_t g_msg[320];
 static uint32_t g_msg_len, g_msg_over;
 
-static void pi_reply(uint8_t sub, const uint8_t *p, int n) {
-    uint8_t m[16] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, sub };
+static void pi_reply(uint8_t sub, const uint8_t *p, int n) { /* n up to 32 */
+    uint8_t m[40] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, sub };
     memcpy(m + 6, p, (size_t)n);
     m[6 + n] = 0xF7;
     usb_midi_send_sysex(m, 7 + n);
 }
+static uint32_t g_out_told = ~0u; /* the output level the app knows */
+static void out_report(void) {
+    const uint8_t v = (uint8_t)pi_out_cut();
+    g_out_told = v;
+    pi_reply(11u, &v, 1);
+}
+/* 5D 09 <preset, 2x7 bits> <1 present, 0 not> <name> */
+static void ped_report(int slot) {
+    uint8_t r[32] = { (uint8_t)(slot & 0x7F), (uint8_t)(slot >> 7) }, flags = 0u;
+    char name[24];
+    int n = 3;
+    if (dsp_get_slot_asset_info(slot, DSP_ASSET_PED, &flags, 0, 0, name)) {
+        r[2] = 1u;
+        for (int i = 0; i < 23 && name[i]; i++) r[n++] = (uint8_t)name[i] & 0x7Fu;
+    }
+    pi_reply(9u, r, n);
+}
 static void pi_command(const uint8_t *p, int n) {
     if (n < 1) return;
     if (p[0] == 0u) {
-        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x03u /* plays A2-Full, records riffs */ };
+        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x0Fu /* plays A2-Full, records riffs, has the NAM pedal and the output level */ };
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);
     } else if (p[0] == 6u && n >= 2) {
         g_ctl_learn = p[1] ? 3000u : 0u;
+    } else if ((p[0] == 9u || p[0] == 10u) && n >= 3) {
+        int slot = p[1] == 0x7Fu && p[2] == 0x7Fu ? dsp_state()->active_slot : (int)p[1] | ((int)p[2] << 7);
+        if (slot >= DSP_NUM_SLOTS) return;
+        if (p[0] == 10u) dsp_clear_ped(slot);
+        ped_report(slot);
+    } else if (p[0] == 11u) {
+        if (n >= 2) pi_out_set(p[1]);
+        out_report();
     } else if (p[0] == 7u) {
         pi_riff_command(p + 1, n - 1);
     } else if (p[0] == 1u && n >= 5) {
@@ -275,7 +304,7 @@ int pi_main_poll(void) {
         g_stats.configured = 0u;
         proto_session_watch(&g_proto, 0u, ++g_stats.bus_resets);
         g_tx_mark = g_tx_w;
-        g_ctl_told = ~0u;
+        g_ctl_told = g_out_told = ~0u;
         g_ctl_learn = 0u;
         pi_riff_session();
         ST(g_tx_session, s);
@@ -324,6 +353,7 @@ void pi_main_tick(void) {
     uint32_t t = ++g_ui_tick;
     dsp_state_t *st = dsp_state();
     if (g_ctl_learn) g_ctl_learn--;
+    if (g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR && g_out_told != pi_out_cut()) out_report();
     pi_riff_tick(g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR);
     midi_press_tick(t);
     tempo_tick();

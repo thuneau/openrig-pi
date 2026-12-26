@@ -12,6 +12,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 ## What it does
 
 - **Two NAM captures at once, in A2-Full or A2-Lite.** Load `.nam` or `.namb` files (NAM A2 captures) from the app, or use one of 16 built-in amp models.
+- **A NAM pedal in front of them**: a Drive block can play a third capture, of an overdrive, fuzz or preamp, with gain, tone, level and clean blend.
 - **Two cabs**: your own IRs as `.wav`, or 16 built-in cabinets with two movable mics.
 - **A chain of up to 20 blocks** in any order: two amps, two cabs and 16 effects, in one line or split into two paths.
 - **Effects**: gates, compressors, drives, boosts, fuzz, EQs, dynamic EQ, wah and filters, pitch, chorus, flanger, phaser, rotary, tremolo, delays, reverbs, freeze, feedback, lo-fi and more. Up to two each of delay, reverb, pitch and Mod 1.
@@ -52,7 +53,8 @@ Later versions install from the app. It carries the matching version for the Pi:
 ## Good to know
 
 - **Latency** is a setting: the Pi holds 144, 96 or 64 samples in reserve (3, 2 or 1.3 ms). The interface and USB add their own.
-- **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb plays there as the ordinary reverb nearest to it.
+- **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb plays there as the ordinary reverb nearest to it, a NAM pedal as the Green 808 overdrive.
+- **Output level**: a new Pi starts quietly, at -12 dB. Turn it up under **Output**, below the limiter: at 0 dB the interface gets the full level.
 - **Older NAM captures** (made before A2) are too big for this engine.
 - **Security**: changing the Pi itself (updates, WiFi, restart) takes a paired app. Changing sounds doesn't: anyone on your network can. Don't open its ports to the internet.
 - **Browsing TONE3000 inside the app** needs a TONE3000 key of your own. Files you downloaded there load as usual.

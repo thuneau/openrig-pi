@@ -5247,6 +5247,28 @@ fn output_inspector_card(
                                 }
                             });
                         });
+                        if let Some(now) = tonex.pi_out {
+                            use pod_midi::tonex::PI_OUT_OFF;
+                            // The slider's 0 is silence, 1 to 121 are -60 to 0 dB.
+                            let to_slider = |cut: u8| if cut == PI_OUT_OFF { 0 } else { 121 - cut.min(120) };
+                            let fmt = |v: u8| if v == 0 { "Off".into() } else { format!("{:.1} dB", (v as f32 - 121.0) * 0.5) };
+                            let (mut v, was) = (to_slider(now), to_slider(now));
+                            adaptive::row(ui, |ui| {
+                                left_label(ui, 128.0, RichText::new("Output Level").size(12.0));
+                                let mut r = ui.add(rig::primary_slider(ui, &mut v, 0..=121).show_value(false)).on_hover_text(
+                                    "How loud the Pi sends to your audio interface, after the Output Limiter. At 0.0 dB the limiter's ceiling is what the interface gets. \
+                                     Goes for all presets and is kept on the Pi. Turn your monitors down before raising it. Double-click: -12 dB",
+                                );
+                                rig::reset_on_double_click(ui, &mut r, &mut v, 97);
+                                apply_wheel_u8_distinct(ui, &mut r, &mut v, 0..=121, fmt);
+                                rig::typable_u8(ui, "pi_out", 64.0, &mut v, 0..=121, fmt, |t: String| {
+                                    RichText::new(t).monospace().size(11.5).color(theme::MUTED)
+                                });
+                            });
+                            if v != was {
+                                out.push(Intent::Tonex(TonexIntent::SetPiOut(if v == 0 { PI_OUT_OFF } else { 121 - v })));
+                            }
+                        }
                         if !lim_supported {
                             ui.label(
                                 RichText::new("Needs Pi firmware v1.3.60: update the firmware for the global Output Limiter.")
@@ -5468,6 +5490,10 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
             4 => "LFO Filter".into(),
             _ => "Auto-Wah".into(),
         },
+        FX_DRIVE if tonex.is_nam_pedal(blk) => {
+            let n = tonex.nam_in(tonex.selected_slot as usize, pod_midi::tonex::PEDAL_UNIT);
+            if n.name.is_empty() { "NAM Pedal".into() } else { n.name }
+        }
         FX_DRIVE => match sub_m {
             1 => "Mythic Centaur".into(),
             2 => "Rodent Dist".into(),
@@ -6321,15 +6347,26 @@ fn block_inspector_card(
                     }
                 }
                 FX_DRIVE => {
+                    let ped = tonex.is_nam_pedal(blk);
+                    if tonex.has_nam_pedal() || ped {
+                        nam_pedal_chip(ui, tonex, blk, ped, out);
+                    }
+                    let before = out.len();
                     model_picker(
                         ui,
                         blk,
                         eff_blk,
                         "Circuit:",
-                        sub_m,
+                        if ped { u8::MAX } else { sub_m },
                         &tm::DRIVE_MODELS,
                         out,
                     );
+                    if ped {
+                        if out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
+                            out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [0; 4] }));
+                        }
+                        show_nam_pedal(ui, tonex, blk, slot, fb.p, out);
+                    } else {
                     fx_slider(ui, blk, 0, "Drive",       fb.p[0], pct_fmt, out);
                     fx_slider(ui, blk, 1, "Tone",        fb.p[1], pct_fmt, out);
                     fx_slider(ui, blk, 2, "Level",       fb.p[2], pct_fmt, out);
@@ -6342,6 +6379,7 @@ fn block_inspector_card(
                         "Calibrate Drive/Drive2 output to guitar-level apparent unity around 50-60% Level, with +15 dB boost headroom above unity (FW v1.4.12+, #84). Off keeps legacy presets unchanged.",
                         out,
                     );
+                    }
                 }
                 FX_DRIVE2 => {
                     let v16 = tonex.supports_v16();
@@ -8901,6 +8939,57 @@ fn show_nam_capture_banner(
 const NOT_MEASURED: &str = "\n\nNot measured on this pedal yet: it uses the ToneX One's levels for now, so the result can be off by a few dB.";
 
 /// A2-Full or A2-Lite for one NAM block (a Raspberry Pi plays both).
+/// The Pi's own Drive type, ahead of the circuits: a capture of a pedal.
+fn nam_pedal_chip(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, ped: bool, out: &mut Vec<Intent>) {
+    let taken = tonex.nam_pedal_block().filter(|&b| b != blk);
+    ui.horizontal_wrapped(|ui| {
+        inline_label(ui, RichText::new("Capture (Pi):").size(12.0).color(theme::MUTED));
+        ui.add_enabled_ui(ped || taken.is_none(), |ui| {
+            let tip = "Plays a NAM capture of a drive pedal, beside the two NAM amps. On a ToneX this preset plays the Green 808 instead.";
+            let r = openrig_core::widgets::choice_chip(ui, ped, "NAM Pedal", theme::CYAN).on_hover_text(tip);
+            if r.on_disabled_hover_text("This preset has its NAM pedal in another block already").clicked() && !ped {
+                out.push(Intent::Tonex(TonexIntent::PlayNamPedal { block: blk }));
+            }
+        });
+    });
+}
+
+fn show_nam_pedal(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, slot: u8, p: [u8; 4], out: &mut Vec<Intent>) {
+    use pod_midi::tonex::PEDAL_UNIT;
+    let shown = tonex.nam_in(tonex.selected_slot as usize, PEDAL_UNIT);
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Load .nam / .namb…").clicked() {
+            out.push(Intent::Tonex(TonexIntent::PickCaptureFile { slot, nam_unit: PEDAL_UNIT }));
+        }
+        recent_asset_menu(ui, ("recent_nam", blk), &tonex.nam_history.recent, |path| {
+            out.push(Intent::Tonex(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path }));
+        });
+        if ui.button("TONE3000 (A2)…").clicked() {
+            out.push(Intent::Tonex(TonexIntent::BrowseTone3000 { slot, nam_unit: PEDAL_UNIT }));
+        }
+        if (tonex.pedal_ready || shown.path.is_some()) && ui.button("Unload").clicked() {
+            out.push(Intent::Tonex(TonexIntent::ClearPedal(slot)));
+        }
+    });
+    ui.add_space(4.0);
+    show_nam_size(ui, PEDAL_UNIT, shown.lite, out);
+    if shown.path.is_none() && shown.name.is_empty() {
+        inline_label(ui, RichText::new("No capture loaded: the block passes your signal through").size(11.0).color(theme::MUTED));
+    } else {
+        show_nam_capture_banner(ui, shown.path.as_deref(), &shown.name, &shown.meta_note, tonex.pedal_ready, false);
+    }
+    if tonex.nam_pedal_block() != Some(blk) {
+        ui.label(RichText::new("Another block plays the NAM pedal already: a preset has one").size(11.0).color(theme::WARN));
+    }
+    fx_slider(ui, blk, 0, "Input Gain", p[0], nam_input_db_fmt, out);
+    fx_slider(ui, blk, 1, "Tone", p[1], |v| {
+        let db = tm::nam_pedal_tone_db(v);
+        if db.abs() < 0.05 { "Flat".into() } else { format!("{} {:.1} dB", if db > 0.0 { "Bright" } else { "Dark" }, db.abs()) }
+    }, out);
+    fx_slider(ui, blk, 2, "Level", p[2], |v| tm::nam_pedal_level_db(v).map_or("Off".into(), |db| if db.abs() < 0.05 { "0.0 dB".into() } else { format!("{db:+.1} dB") }), out);
+    fx_slider(ui, blk, 3, "Clean Blend", p[3], pct_fmt, out);
+}
+
 fn show_nam_size(ui: &mut egui::Ui, unit: u8, lite: bool, out: &mut Vec<Intent>) {
     ui.horizontal(|ui| {
         ui.label("Size");

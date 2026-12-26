@@ -561,3 +561,106 @@ fn an_older_pi_is_not_edited() {
     assert!(!m.is_connected());
     assert!(crate::pi_window::other_version());
 }
+
+/// The NAM pedal: loaded beside two amps, kept, undone, unloaded, and there for another app. Also the
+/// output level, which the Pi keeps for all presets. `OPENRIG_PI_NAM` has both sizes, `OPENRIG_PI_NAM2` too.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_nam_pedal_is_kept() {
+    use pod_midi::tonex::{FX_DRIVE, PEDAL_UNIT};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let nam = std::env::var("OPENRIG_PI_NAM").unwrap();
+    let nam2 = std::env::var("OPENRIG_PI_NAM2").unwrap();
+    let log = std::env::var("OPENRIG_PI_LOG").ok();
+    let pedal_plays = || {
+        let t = std::fs::read_to_string(log.as_ref().unwrap()).unwrap();
+        let l = t.rsplit("plays [").next().unwrap();
+        u32::from_str_radix(&l[18..26], 16).unwrap()
+    };
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    assert!(m.has_nam_pedal());
+    let slot = m.active_slot;
+    let other = u8::from(slot == 0);
+
+    assert_eq!(m.pi_out, Some(24), "a new card starts at -12 dB");
+    m.apply(TonexIntent::SetPiOut(3));
+    run(&mut m, 0.5, |_| false);
+
+    m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: 0, path: nam.clone() });
+    m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: 1, path: nam2.clone() });
+    run(&mut m, 2.0, |_| false);
+    m.apply(TonexIntent::SetFxModel { block: FX_DRIVE, model: 2 });
+    m.apply(TonexIntent::SetFxEnable { block: FX_DRIVE, enabled: true });
+    run(&mut m, 1.0, |_| false);
+    m.apply(TonexIntent::PlayNamPedal { block: FX_DRIVE });
+    assert!(run(&mut m, 3.0, |m| m.nam_pedal_block() == Some(FX_DRIVE)));
+    run(&mut m, 1.0, |_| false);
+    // An emulated Pi can answer the type change later than the app waits.
+    assert!(slow() > 1.0 || m.fx[FX_DRIVE].p == [64, 64, 64, 0], "neutral, whatever that Drive type was set to");
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)));
+    assert!(!m.pedal_ready);
+    let kept_name = m.presets()[slot as usize].name.clone();
+
+    m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path: nam.clone() });
+    note(&m, "loaded");
+    assert!(run(&mut m, 5.0, |m| m.pedal_ready), "the Pi has it");
+    run(&mut m, 2.5, |_| false);
+    assert!(m.is_slot_dirty(slot), "an unsaved edit");
+    let first = log.is_some().then(&pedal_plays);
+    assert_ne!(first, Some(0), "it plays");
+    m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path: nam2.clone() });
+    run(&mut m, 2.5, |_| false);
+    let second = log.is_some().then(&pedal_plays);
+    assert!(log.is_none() || first != second && second != Some(0), "the other one plays");
+    m.apply(TonexIntent::Undo);
+    run(&mut m, 2.5, |_| false);
+    assert_eq!(m.nam_in(slot as usize, PEDAL_UNIT).path.as_deref(), Some(nam.as_str()));
+    assert_eq!(log.is_some().then(&pedal_plays), first, "Undo brings the first one back, on the Pi too");
+    m.apply(TonexIntent::SetNamLite { unit: PEDAL_UNIT, lite: true });
+    run(&mut m, 2.5, |_| false);
+    let lite = log.is_some().then(&pedal_plays);
+    assert!(log.is_none() || lite != first && lite != Some(0), "the small size plays");
+    assert_eq!(m.nam_in(slot as usize, 0).path.as_deref(), Some(nam.as_str()), "the amps keep theirs");
+    assert_eq!(m.nam_in(slot as usize, 1).path.as_deref(), Some(nam2.as_str()));
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)), "saved: {:?} {:?}", m.status, m.error);
+    m.apply(TonexIntent::SelectSlot(other));
+    run(&mut m, 2.5, |_| false);
+    assert!(!m.pedal_ready && m.nam_in(other as usize, PEDAL_UNIT).path.is_none(), "the other preset has none");
+    assert!(log.is_none() || pedal_plays() == 0);
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 2.5, |_| false);
+    assert!(m.pedal_ready && !m.is_slot_dirty(slot), "comes back as saved");
+    assert_eq!(log.is_some().then(&pedal_plays), lite);
+    // taken out, and Reset puts the saved one back
+    m.apply(TonexIntent::ClearPedal(slot));
+    run(&mut m, 2.0, |_| false);
+    assert!(!m.pedal_ready && m.is_slot_dirty(slot));
+    m.apply(TonexIntent::RevertSlot(slot));
+    run(&mut m, 3.0, |_| false);
+    assert!(m.pedal_ready && !m.is_slot_dirty(slot), "{:?} {:?}", m.status, m.error);
+    assert_eq!(log.is_some().then(&pedal_plays), lite);
+    assert_eq!(m.presets()[slot as usize].name, kept_name, "a pedal doesn't rename the preset");
+    let name = m.nam_in(slot as usize, PEDAL_UNIT).name;
+    drop(m);
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 8.0, |m| m.is_connected()));
+    assert!(run(&mut m, 5.0, |m| m.pedal_ready), "a new app sees it");
+    let seen = m.nam_in(slot as usize, PEDAL_UNIT).name; // the Pi keeps the first 19 letters, as for an amp
+    assert!(!seen.is_empty() && name.starts_with(&seen), "by name: {seen}");
+    run(&mut m, 1.0, |m| m.pi_out.is_some());
+    assert_eq!(m.pi_out, Some(3), "the output level is the Pi's");
+    assert!(slow() > 1.0 || m.fx[FX_DRIVE].p == [64, 64, 64, 0], "and the Pi heard the knobs too");
+    println!("NAM pedal kept as \"{name}\"");
+}

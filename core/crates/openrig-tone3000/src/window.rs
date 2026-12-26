@@ -1244,8 +1244,14 @@ fn target_bar(ui: &mut egui::Ui, st: &mut BrowserUi, target: &TargetSpec, out: &
             let kind = kind_of_search(st);
             for (i, u) in target.units.iter().enumerate() {
                 let label = if kind == FileKind::Ir { u[1] } else { u[0] };
+                if label.is_empty() { // takes no file of this kind
+                    if st.into.unit == i as u8 {
+                        st.into.unit = 0;
+                    }
+                    continue;
+                }
                 if openrig_core::widgets::choice_chip(ui, st.into.unit == i as u8, label, theme::CYAN)
-                    .on_hover_text(format!("A capture goes into {}, an IR into {}", u[0], u[1]))
+                    .on_hover_text(if u[1].is_empty() { format!("A capture goes into {}", u[0]) } else { format!("A capture goes into {}, an IR into {}", u[0], u[1]) })
                     .clicked()
                 {
                     st.into.unit = i as u8;

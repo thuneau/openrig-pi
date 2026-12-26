@@ -8,7 +8,7 @@ use openrig_tone3000::{FileKind, Loaded, TargetSpec};
 use std::path::Path;
 
 /// What each unit is called: a capture's block, then an IR's cab.
-pub const UNITS: &[[&str; 2]] = &[["NAM 1", "Cab 1"], ["NAM 2", "Cab 2"]];
+pub const UNITS: &[[&str; 2]] = &[["NAM 1", "Cab 1"], ["NAM 2", "Cab 2"], ["NAM Pedal", ""]];
 
 /// Where the TONE3000 window loads on `pedal` (its name): the 16 preset slots, by name; `loaded` is
 /// what the bar's slot and unit hold now (capture, IR), `sending` a load still going to the pedal.
@@ -35,7 +35,7 @@ pub fn dirs() -> openrig_tone3000::Dirs {
 /// (#30: an IR used to open a file dialog, or be sent to a NAM block as a capture).
 pub fn load_intent(l: &Loaded) -> TonexIntent {
     let slot = l.into.slot.min(pod_midi::tonex::MAX_NUM_SLOTS - 1) as u8;
-    let unit = l.into.unit & 1;
+    let unit = l.into.unit.min(if l.kind == FileKind::Ir { 1 } else { 2 });
     let path = l.path.to_string_lossy().into_owned();
     match l.kind {
         FileKind::Nam => TonexIntent::LoadCaptureWithCredit { slot, nam_unit: unit, path, credit: openrig_tone3000::credit_note(&l.credit) },

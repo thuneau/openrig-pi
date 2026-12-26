@@ -292,6 +292,10 @@ COLD_TEXT int  dsp_load_raw_weights_unit_ex(int slot, int nam_unit, const float 
 
 /* Unload/clear NAM2 on a slot */
 COLD_TEXT void dsp_clear_nam2(int slot);
+#ifdef OPENRIG_PI /* the NAM pedal's capture: unit 2 for loading */
+#define DSP_ASSET_PED 4u /* kind for dsp_get_slot_asset_info */
+COLD_TEXT void dsp_clear_ped(int slot);
+#endif
 
 /* Load a 1024-sample int16 + scale custom Cab IR into a slot's CAB unit (0=CAB1, 1=CAB2) */
 COLD_TEXT int  dsp_load_ir_unit_ex(int slot, int cab_unit, const int16_t pcm[CAB_IR_SAMPLES], float scale, const char *name, int silent);

@@ -569,6 +569,11 @@ impl TonexManager {
         }
     }
 
+    /// The Pi hasn't told yet what the type it switched to is set to.
+    pub(super) fn type_switch_pending(&self) -> bool {
+        self.types.pending.is_some()
+    }
+
     /// The connection ended: nothing more will come.
     pub(super) fn reset_type_mem_link(&mut self) {
         self.finish_type_switch();

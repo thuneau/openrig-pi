@@ -204,6 +204,7 @@ pub struct PedalPorts {
     opening: [Vec<u8>; 2],
     guard: Option<PortGuard>,
     is_ble: bool,
+    pi_flags: u8,
 }
 
 impl PedalPorts {
@@ -233,7 +234,8 @@ impl PedalPorts {
         self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 0, 0xF7]).ok()?;
         let deadline = Instant::now() + wait;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            if let TonexEvent::PiBlocks(n) = self.events.recv_timeout(left).ok()? {
+            if let TonexEvent::PiBlocks(n, flags) = self.events.recv_timeout(left).ok()? {
+                self.pi_flags = flags;
                 return Some(n);
             }
         }
@@ -247,7 +249,10 @@ impl PedalPorts {
             .take()
             .expect("PedalPorts::open holds guard until open or drop")
             .into_parts();
-        TonexMidi::open_session(self.port_name, input, self.output, self.events, redeclare_tx, self.opening, self.is_ble)
+        let pi_flags = self.pi_flags;
+        let mut dev = TonexMidi::open_session(self.port_name, input, self.output, self.events, redeclare_tx, self.opening, self.is_ble);
+        dev.pi_flags = pi_flags;
+        dev
     }
 }
 
@@ -258,6 +263,10 @@ const BOARD_CHECK_REPLY_LEN: usize = 138;
 pub fn is_pedal_port(name: &str) -> bool {
     pedal_of_port(name).is_some()
 }
+/// The NAM pedal's number beside NAM 1 (0) and NAM 2 (1) for capture loads.
+pub const PEDAL_UNIT: u8 = 2;
+/// [`TonexEvent::PiOut`]: silent.
+pub const PI_OUT_OFF: u8 = 127;
 pub const LEGACY_NUM_SLOTS: usize = 16;
 pub const MAX_NUM_SLOTS: usize = 150;
 pub const NUM_SLOTS: usize = LEGACY_NUM_SLOTS;
@@ -3090,8 +3099,12 @@ pub enum TonexEvent {
     /// A piece of what it recorded.
     PiRiffPiece { at: usize, samples: Vec<f32> },
     Telemetry(TonexTelemetry),
-    /// A Raspberry Pi's chain length.
-    PiBlocks(u8),
+    /// A Raspberry Pi's chain length, and what else it can do ([`TonexMidi::has_nam_pedal`]).
+    PiBlocks(u8, u8),
+    /// The capture a preset on the Pi holds for its NAM pedal, by name (`None`: it has none).
+    PiPedal { slot: u8, name: Option<String> },
+    /// The Pi's output level, half dB below full scale ([`PI_OUT_OFF`]: silent).
+    PiOut(u8),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
     /// audio chip answered, so it runs on the pedal it was built for. `false` = the wrong pedal for
     /// this build: it stays silent and never writes flash.
@@ -3741,6 +3754,7 @@ pub struct TonexMidi {
     /// True when talking to the pedal over a Bluetooth LE MIDI transport (beta).
     is_ble: bool,
     is_pi: bool,
+    pi_flags: u8,
     /// A2-Full captures this Pi already has from us, by CRC.
     full_sent: std::collections::HashSet<u32>,
 }
@@ -3837,6 +3851,7 @@ impl TonexMidi {
             .map_err(|e| anyhow!("opening ToneX MIDI output: {e}"))?;
         let output = AsyncMidiOut::new(Box::new(output), echo, queue, None);
         Ok(PedalPorts {
+            pi_flags: 0,
             port_name,
             output,
             events: ev_rx,
@@ -3919,6 +3934,7 @@ impl TonexMidi {
         let sysex_pacing = is_ble.then_some(Duration::from_millis(12));
         let output = AsyncMidiOut::new(Box::new(output), echo, queue, sysex_pacing);
         Ok(PedalPorts {
+            pi_flags: 0,
             port_name,
             output,
             events: ev_rx,
@@ -3943,7 +3959,7 @@ impl TonexMidi {
     ) -> Self {
         let is_pi = port_name == Board::Pi.usb_name();
         let mut dev =
-            TonexMidi { port_name, input, output, events, fw: PedalFw::CURRENT, redeclare_tx, is_ble, is_pi, full_sent: Default::default() };
+            TonexMidi { port_name, input, output, events, fw: PedalFw::CURRENT, redeclare_tx, is_ble, is_pi, pi_flags: 0, full_sent: Default::default() };
         for m in &opening {
             let _ = dev.output.send(m);
         }
@@ -3974,6 +3990,44 @@ impl TonexMidi {
     /// True for OpenRig on a Raspberry Pi: it plays A2-Full captures as well as A2-Lite.
     pub fn plays_a2_full(&self) -> bool {
         self.is_pi
+    }
+
+    /// A Pi from v0.19 on: a Drive block can play a capture of its own ([`crate::tonex_models::is_nam_pedal`]).
+    pub fn has_nam_pedal(&self) -> bool {
+        self.is_pi && self.pi_flags & 0x04 != 0
+    }
+
+    /// A Pi from v0.19 on: its output level is set here, up to full scale.
+    pub fn has_pi_out(&self) -> bool {
+        self.is_pi && self.pi_flags & 0x08 != 0
+    }
+
+    /// Asks which capture `slot` holds for the NAM pedal (answered by [`TonexEvent::PiPedal`]).
+    pub fn request_pi_pedal(&mut self, slot: u8) -> Result<()> {
+        self.pi_pedal_cmd(9, slot)
+    }
+
+    /// Takes that capture out of `slot`.
+    pub fn clear_pi_pedal(&mut self, slot: u8) -> Result<()> {
+        self.pi_pedal_cmd(10, slot)
+    }
+
+    fn pi_pedal_cmd(&mut self, sub: u8, slot: u8) -> Result<()> {
+        if !self.has_nam_pedal() {
+            return Ok(());
+        }
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, sub, slot & 0x7F, slot >> 7, 0xF7])
+    }
+
+    /// The Pi's output level, half dB below full scale. `None` asks for it ([`TonexEvent::PiOut`]).
+    pub fn pi_out(&mut self, level: Option<u8>) -> Result<()> {
+        if !self.has_pi_out() {
+            return Ok(());
+        }
+        let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 11];
+        m.extend(level.map(|l| l.min(PI_OUT_OFF)));
+        m.push(0xF7);
+        self.output.send(&m)
     }
 
     /// How much of an upload goes out before waiting for an answer. A pedal has little room; the Pi
@@ -5223,7 +5277,10 @@ impl TonexMidi {
         let slot_idx = slot;
         let (slot_lo, _slot_hi) = proto::encode_slot_u14(slot_idx as usize);
         let commit_slot = (slot_lo & 0x3F) | if silent { 0x40 } else { 0 };
-        let unit = nam_unit & 1;
+        if nam_unit == PEDAL_UNIT && !self.has_nam_pedal() {
+            bail!("this Pi's version has no NAM pedal: update it from the Pi window");
+        }
+        let unit = nam_unit.min(PEDAL_UNIT);
         let mut raw = Vec::with_capacity(A2LITE_WEIGHT_COUNT * 4);
         for &w in weights {
             let safe = if w.is_finite() { w } else { 0.0 };
@@ -6063,7 +6120,12 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
     if bytes.len() >= 7 && bytes[0] == 0xF0 && bytes[1] == 0x7D && bytes[2] == 0x4E && bytes[3] == 0x32 {
         let cmd = bytes[4];
         match cmd {
-            0x5D if bytes.len() == 11 && bytes[5] == 0 => return Some(TonexEvent::PiBlocks(bytes[7])),
+            0x5D if bytes.len() == 11 && bytes[5] == 0 => return Some(TonexEvent::PiBlocks(bytes[7], bytes[9])),
+            0x5D if bytes.len() >= 10 && bytes[5] == 9 => {
+                let name = String::from_utf8_lossy(&bytes[9..bytes.len() - 1]).trim().to_string();
+                return Some(TonexEvent::PiPedal { slot: bytes[6] | (bytes[7] << 7), name: (bytes[8] != 0).then_some(name) });
+            }
+            0x5D if bytes.len() == 8 && bytes[5] == 11 => return Some(TonexEvent::PiOut(bytes[6])),
             0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
             0x5D if bytes.len() == 10 && bytes[5] == 4 => {
                 return crate::Message::parse(&[bytes[6] | 0x80, bytes[7], bytes[8]]).map(TonexEvent::PiControllerSent);
@@ -6299,7 +6361,7 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                 let opt_hi = (bytes.len() >= 9 && bytes[7] != 0xF7).then(|| bytes[7]);
                 return Some(TonexEvent::UploadBeginAck {
                     slot: slot_with_opt_hi(bytes[5], opt_hi),
-                    nam_unit: bytes[6] & 1,
+                    nam_unit: bytes[6] & 3,
                     ok: true,
                 });
             }
@@ -9621,6 +9683,7 @@ mod session_tests {
         );
         let (_ev_tx, ev_rx) = channel();
         let ports = PedalPorts {
+            pi_flags: 0,
             port_name: "probe".into(),
             output: out,
             events: ev_rx,
@@ -9662,6 +9725,7 @@ mod session_tests {
         );
         let (_ev_tx, ev_rx) = channel();
         let ports = PedalPorts {
+            pi_flags: 0,
             port_name: "owned".into(),
             output: out,
             events: ev_rx,

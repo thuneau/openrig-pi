@@ -95,7 +95,7 @@ enum {
  * input into a Delay / Reverb line ramps over the same 5 ms. Switched in one go the waveform jumps (a
  * click), and a step written into a delay line comes back in every echo. The TONEX Pedal only until it is
  * tried on a ToneX One: define it for every board to turn it on there (the code has nothing board-specific). */
-#if defined(TONEX_PEDAL_IK129) && !defined(FX_CLICKLESS_BLOCKS)
+#if (defined(TONEX_PEDAL_IK129) || defined(OPENRIG_PI)) && !defined(FX_CLICKLESS_BLOCKS)
 #define FX_CLICKLESS_BLOCKS 1
 #endif
 #define FX_ONOFF_STEP (1.0f / 240.0f) /* 5 ms at 48 kHz */
@@ -292,6 +292,14 @@ static inline uint8_t fx_effective_cat(uint8_t blk, uint8_t raw_model) {
 static inline uint8_t fx_sub_model(uint8_t raw_model) {
     return raw_model & 0x07u;
 }
+#ifdef OPENRIG_PI
+/* The Pi's NAM pedal: a Drive block of the first type (TS808, which a pedal plays instead) whose third
+ * extra setting is this. It plays the preset's third capture; one per preset. */
+#define FX_EXT_PED 1u
+static inline int fx_is_ped(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
+    return ext[2] == FX_EXT_PED && fx_sub_model(raw_model) == 0u && fx_effective_cat(blk, raw_model) == FXCAT_DRIVE;
+}
+#endif
 
 /* Phase-locked SOLA dual-tap pitch shifter voice state (shared with Acoustic 12-String) */
 typedef struct {

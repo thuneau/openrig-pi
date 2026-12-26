@@ -2998,7 +2998,11 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
         int slot_i = resolve_slot_arg(p[0], 0, 0);
         if (slot_i < 0 || slot_i >= DSP_NUM_SLOTS) return;
         g_ul_slot = (uint8_t)slot_i;
+#ifdef OPENRIG_PI
+        g_ul_nam_unit = p[1] == 2u ? 2u : p[1] & 1u;
+#else
         g_ul_nam_unit = p[1] & 1u;
+#endif
         g_ul_bytes_written = 0;
         memset(g_ul_raw, 0, sizeof(g_ul_raw));
         int ni = 0;
@@ -3127,6 +3131,9 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
                         (void)dsp_reload_live_nam_unit((int)g_ul_nam_unit);
                     } else {
                         dsp_select_slot(slot);
+#ifdef OPENRIG_PI
+                        if (g_ul_nam_unit == 2u) dsp_save_params_to_slot(slot);
+#endif
                         if (g_ul_nam_unit == 0u) {
                             st->fx[FX_NAM1].enabled = 1u;
                             if (plen >= 7) {

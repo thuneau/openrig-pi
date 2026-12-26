@@ -112,8 +112,8 @@ int main(int argc, char **argv) {
             if (us > (long)PI_HOST_SLOW) { printf("t=%ld one idle slice took %ld us\n", ms, us); fflush(stdout); } /* audio waits for it */
             if (!did) usleep(100);
         }
-        { extern uint32_t dsp_pi_plays(int); static uint32_t was[2]; uint32_t now[2] = { dsp_pi_plays(0), dsp_pi_plays(1) };
-          if (now[0] != was[0] || now[1] != was[1]) { printf("t=%ld plays [%08x %08x]\n", ms, now[0], now[1]); fflush(stdout); was[0] = now[0]; was[1] = now[1]; } }
+        { extern uint32_t dsp_pi_plays(int); static uint32_t was[3]; uint32_t now[3] = { dsp_pi_plays(0), dsp_pi_plays(1), dsp_pi_plays(2) };
+          if (memcmp(now, was, sizeof now)) { printf("t=%ld plays [%08x %08x %08x]\n", ms, now[0], now[1], now[2]); fflush(stdout); memcpy(was, now, sizeof was); } }
         pi_status_t s; pi_engine_status(&s);
         if (s.slot != last.slot || s.nam_ready != last.nam_ready || strcmp(s.name, last.name) || (s.control & 0x4FFu) != (last.control & 0x4FFu)) {
             printf("t=%ld slot %u \"%s\" nam %u control %05x\n", ms, s.slot, s.name, s.nam_ready, s.control); fflush(stdout); last = s;

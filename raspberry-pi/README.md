@@ -86,6 +86,14 @@ An update is written to `rigtest.img`, read back and compared, and started once 
 
 `interface.h`, `pcm.h` and `usb/circle.patch`: any class compliant USB audio interface with inputs and outputs at 48 kHz. The guitar input, the outputs and the reserve (144, 96 or 64 samples) are kept for each interface. For an Audient EVO 4 the Pi also saves and restores the unit's own gain and mix settings (`evo.h`, `evo0.bin` and `evo1.bin`), with thanks to [OpenEvo](https://github.com/saikhurana98/OpenEvo) and [audient-evo-py](https://github.com/vanzaho/audient-evo-py) for what they found out.
 
+## The NAM pedal
+
+A third capture in a preset, played by a Drive block (`run_ped` in `dsp.c`). In presets and messages it is the first Drive type, TS808, with `1` as the block's third extra setting: a pedal ignores that and plays the TS808. It loads like the amps' captures, as unit 2 (`13 <preset> 02`), and `5D 09` and `5D 0A` ask for it and take it out. It has two engines of its own, so the next preset's capture is warm before the fade, whatever the amps do. On the card, its place and checksum are in bytes that were free; a version that doesn't know them may use the capture's place for something else, and the checksum tells. Test: `engine/test/ped_test.c`, and `a_nam_pedal_is_kept` in the app.
+
+## Output level
+
+The last thing before the interface, after the output limiter: 0 to -60 dB in steps of 0.5, or off, for all presets (`5D 0B`; + and - on the keyboard). The old number, 0 to 16, is kept beside it for older versions and is what the signed command `level` sets.
+
 ## A2-Full captures
 
 An A2 `.nam` file holds two sizes of the same capture. The pedal can only run A2-Lite. The Pi runs either (`engine/pi_nam.c`). The app sends A2-Full unless the NAM block is set to A2-Lite; the choice is kept in the preset. Lite saves CPU, not latency.

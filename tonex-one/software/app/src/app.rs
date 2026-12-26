@@ -1176,7 +1176,7 @@ impl TonexOneRig {
                 }
             }
             Intent::Tonex(crate::tonex::TonexIntent::BrowseTone3000 { slot, nam_unit }) => {
-                let into = openrig_tone3000::Placement { slot: slot.min(self.tonex.slot_count().saturating_sub(1) as u8) as usize, unit: nam_unit & 1 };
+                let into = openrig_tone3000::Placement { slot: slot.min(self.tonex.slot_count().saturating_sub(1) as u8) as usize, unit: nam_unit.min(pod_midi::tonex::PEDAL_UNIT) };
                 self.ui.tone3000.open_for(openrig_tone3000::Format::Nam, into);
                 self.tone3000.rescan();
             }
