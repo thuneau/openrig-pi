@@ -5786,7 +5786,11 @@ fn parse_fx_state_inner(bytes: &[u8], has_scalars: bool) -> Option<(TonexFxState
                     }
                     let ec_off = nc_off + NAM_CAL_WIRE_LEN;
                     if bytes.len() >= ec_off + EQ_CUT_EXT_WIRE_LEN + 1 {
-                        eq_cut_ext_parsed = Some(TonexEqCutExt::from_wire(&bytes[ec_off..ec_off + EQ_CUT_EXT_WIRE_LEN]));
+                        let mut cuts = TonexEqCutExt::from_wire(&bytes[ec_off..ec_off + EQ_CUT_EXT_WIRE_LEN]);
+                        for b in (TONEX_BLOCKS..FX_NUM_BLOCKS).filter(|&b| extra_block_unused(b, &blocks[b])) {
+                            cuts.set(TonexEqBlockCut::off(b as u8)); // left by a deleted block: not a setting of the preset
+                        }
+                        eq_cut_ext_parsed = Some(cuts);
                     }
                     // Firmware v1.3.67+ (#61): 1 byte Delay wet ducking (0..127) appended after eq_cut_ext.
                     let dk_off = ec_off + EQ_CUT_EXT_WIRE_LEN;
@@ -9479,6 +9483,21 @@ mod session_tests {
         }
         assert!((crate::tonex_out::out_lim_ceil_db(117) - (-1.0)).abs() < 1e-4);
         assert!((crate::tonex_out::out_lim_ceil_db(127) - 0.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_cut_left_by_a_deleted_block_is_not_part_of_the_preset() {
+        use super::*;
+        // What a Pi says about a preset without extra blocks whose block 14 still has a High Cut.
+        let hex = "f07d4e3263010100140001090a0204030c0d05060b07080e0f1011121301002620180000003830143801002a444800010040407f00000040407f0001004040404000001c34301801012e2e244801003e3622600000486c5c300000444e406c00002248403800012462400000022462400000003830143800002a4448000000404040400000444e406c000022484038000026201800000000010201030303000003010203030303030300002c606040400040000000200008024801182c001200022c000c00400120300012000840321540322240322e40323b40324840325540326140326e40327b403240407f007f007f007f007f007f00007f007f007f00007f007f00017f0000000000000000000000000000000000000000007f000000000000000000000000000000000000000000000000000000000000000000000000000000000009301f24403061323d1d415b4035463c3114623440334e212c0c2e2b40355037391c0001700170017001700e0056007f007f007f007f0000000000005b46534f400240f7";
+        let mut b: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let cuts = |b: &[u8]| match parse_incoming(b) {
+            Some(TonexEvent::SlotState { state: Some(st), .. }) => st.fx.eq_cut_ext.unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert!(cuts(&b).is_empty());
+        b[9 + FX_NUM_BLOCKS + 14 * 6] = 1; // in use: it counts
+        assert_eq!(cuts(&b).get(14).hi_cc, 86);
     }
 
     #[test]
