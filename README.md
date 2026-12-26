@@ -22,7 +22,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
 - **Cable or WiFi.** The app finds the Pi by itself, installs updates over the network, and can go back to the version before.
 
-How much it can carry: two A2-Full captures in a row with Lush Sky use 37 % of one core on a Pi 4B, with no dropouts.
+How much it can carry: two A2-Full amps, an A2-Full pedal and Lush Sky use 45 % of the time there is for each block on a Pi 4B, with no dropouts.
 
 ## What you need
 

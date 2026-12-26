@@ -3157,7 +3157,11 @@ COLD_TEXT static void handle_sysex_cmd(uint8_t cmd, const uint8_t *p, int plen) 
                             dsp_save_params_to_slot(slot);
                         }
                     }
+#ifdef OPENRIG_PI /* "unchanged" only says these weights were still in that place of the pool, not that they play */
+                } else if (slot == st->active_slot) {
+#else
                 } else if (slot == st->active_slot && res == 1) {
+#endif
                     /* Weights genuinely changed on active slot during silent sync: defer reload
                      * until cmd 0x35 arrives with the exact FX enable/routing state (zero burst/click!). */
                     g_silent_active_dirty = 1u;

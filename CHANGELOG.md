@@ -2,7 +2,7 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
-## v0.19.0, 2026-12-26
+## v0.19.1, 2026-12-26
 
 - A NAM pedal: a Drive block can play a capture of its own, beside the two NAM amps, as A2-Full or A2-Lite. One per preset. A ToneX plays the Green 808 there instead.
 - The output level is set in the app, under Output, up to 0 dB. It could reach -6 dB at most before. A new Pi still starts at -12 dB.

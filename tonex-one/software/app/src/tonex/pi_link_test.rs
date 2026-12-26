@@ -74,7 +74,7 @@ fn every_load_takes() {
     let plays = || {
         let t = std::fs::read_to_string(&log).unwrap();
         let l = t.rsplit("plays [").next().unwrap();
-        (u32::from_str_radix(&l[..8], 16).unwrap(), u32::from_str_radix(&l[9..17], 16).unwrap())
+        [0, 9, 18].map(|i| u32::from_str_radix(&l[i..i + 8], 16).unwrap())
     };
     let mut m = TonexManager::new(egui::Context::default());
     m.keep_bank_files = true;
@@ -89,23 +89,34 @@ fn every_load_takes() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 8) % n
     };
-    let mut want = [None, None];
+    let mut want = [None; 3];
     let mut bad = 0;
     let t0 = Instant::now();
     for turn in 0..60 {
-        let (unit, k) = (rnd(2) as usize, rnd(6) as usize);
+        let (unit, k) = (rnd(3) as usize, rnd(6) as usize);
         // sometimes into another slot, sometimes two loads close together
         if rnd(4) == 0 {
             let slot = rnd(5) as u8;
             m.apply(TonexIntent::SelectSlot(slot));
             run(&mut m, 0.8, |_| false);
-            want = [None, None];
+            want = [None; 3];
         }
         let slot = m.active_slot;
+        if unit == 2 && rnd(3) == 0 { // the NAM pedal taken out first, with or without a pause
+            m.apply(TonexIntent::ClearPedal(slot));
+            run(&mut m, if rnd(2) == 0 { 0.02 } else { 1.0 }, |_| false);
+        }
+        let type_first = rnd(2) == 0;
+        if unit == 2 && type_first {
+            m.apply(TonexIntent::PlayNamPedal { block: 2 });
+        }
         m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: unit as u8, path: files[k].0.clone() });
+        if unit == 2 && !type_first {
+            m.apply(TonexIntent::PlayNamPedal { block: 2 });
+        }
         want[unit] = Some(files[k].1);
         let quick = rnd(4) == 0;
-        let ok = |p: (u32, u32)| want[0].is_none_or(|w| w == p.0) && want[1].is_none_or(|w| w == p.1);
+        let ok = |p: [u32; 3]| want.iter().zip(p).all(|(w, p)| w.is_none_or(|w| w == p));
         run(&mut m, if quick { 0.05 } else { 9.0 }, |_| ok(plays()));
         if !quick && !ok(plays()) {
             bad += 1;
