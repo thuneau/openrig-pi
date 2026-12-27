@@ -6890,7 +6890,7 @@ fn block_inspector_card(
                         let cal = tonex.nam_cal.units[unit];
                         let shown = tonex.nam_in(tonex.selected_slot as usize, unit as u8);
                         if crate::window_pedal::is_pi() {
-                            show_nam_size(ui, unit as u8, shown.lite, out);
+                            show_nam_size(ui, unit as u8, shown.lite, false, out);
                         }
                         if is_n1 {
                             show_nam_capture_banner(
@@ -9297,7 +9297,7 @@ fn show_nam_pedal(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, slot: u8,
         }
     });
     ui.add_space(4.0);
-    show_nam_size(ui, PEDAL_UNIT, shown.lite, out);
+    show_nam_size(ui, PEDAL_UNIT, shown.lite, tonex.nam_pedal_must_be_lite(), out);
     if shown.path.is_none() && shown.name.is_empty() {
         inline_label(ui, RichText::new("No capture loaded: the block passes your signal through").size(11.0).color(theme::MUTED));
     } else {
@@ -9315,14 +9315,17 @@ fn show_nam_pedal(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, slot: u8,
     fx_slider(ui, blk, 3, "Clean Blend", p[3], pct_fmt, out);
 }
 
-fn show_nam_size(ui: &mut egui::Ui, unit: u8, lite: bool, out: &mut Vec<Intent>) {
+fn show_nam_size(ui: &mut egui::Ui, unit: u8, lite: bool, only_lite: bool, out: &mut Vec<Intent>) {
     ui.horizontal(|ui| {
         ui.label("Size");
         for (choice, text, tip) in [
             (false, "A2-Full", "The whole capture: closest to the amp, about 10% of the Pi's audio core more than A2-Lite"),
             (true, "A2-Lite", "The size a ToneX One plays: much less CPU, slightly less exact. It doesn't change the latency"),
         ] {
-            if ui.selectable_label(lite == choice, text).on_hover_text(tip).clicked() && lite != choice {
+            let possible = choice || !only_lite;
+            let button = ui.add_enabled_ui(possible, |ui| ui.selectable_label(lite == choice, text)).inner.on_hover_text(tip);
+            let button = button.on_disabled_hover_text("Not with two full amps and an IR Reverb: that is too much for the Pi. Set one amp to A2-Lite, or take another reverb");
+            if button.clicked() && lite != choice {
                 out.push(Intent::Tonex(TonexIntent::SetNamLite { unit, lite: choice }));
             }
         }

@@ -782,6 +782,56 @@ fn a_reverb_file_is_kept() {
     assert!(run(&mut m, 5.0, |m| ir_reverb(0, m.v16_extras.fx_ext_p[FX_REVERB]) == Some(2)));
 }
 
+/// Two full amps and a reverb from a file: the NAM pedal goes to A2-Lite, and stays there.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_third_full_capture_goes_lite_with_a_file_reverb() {
+    use pod_midi::tonex::{FX_DRIVE, PEDAL_UNIT};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let nam = std::env::var("OPENRIG_PI_NAM").unwrap();
+    let wav = std::fs::read_dir(std::env::var("OPENRIG_PI_IRS").unwrap()).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "wav")).unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    let slot = m.active_slot;
+    for unit in 0..2 {
+        m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: unit, path: nam.clone() });
+        run(&mut m, 2.0, |_| false);
+    }
+    m.apply(nam_pedal(FX_DRIVE));
+    assert!(run(&mut m, 3.0, |m| m.nam_pedal_block() == Some(FX_DRIVE)));
+    m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path: nam.clone() });
+    assert!(run(&mut m, 5.0, |m| m.pedal_ready));
+    run(&mut m, 1.0, |_| false);
+    assert!(!m.nam_in(slot as usize, PEDAL_UNIT).lite, "three full ones are fine without it");
+    m.apply(super::pi_reverbs::ir_reverb_intent(FX_REVERB, 0, 64));
+    run(&mut m, 2.0, |_| false);
+    assert!(!m.nam_in(slot as usize, PEDAL_UNIT).lite, "no file yet");
+    m.apply(TonexIntent::LoadReverbFile { block: FX_REVERB, path: wav });
+    assert!(run(&mut m, 40.0, |m| m.pi_reverbs.progress().is_none() && m.ir_reverb(FX_REVERB) == Some(1)));
+    run(&mut m, 2.0, |_| false);
+    assert!(m.nam_in(slot as usize, PEDAL_UNIT).lite && m.pedal_ready && m.error.is_none(), "{:?}", m.error);
+    assert!(!m.nam_in(slot as usize, 0).lite && !m.nam_in(slot as usize, 1).lite, "the amps stay full");
+    m.apply(TonexIntent::SetNamLite { unit: PEDAL_UNIT, lite: false });
+    run(&mut m, 2.0, |_| false);
+    assert!(m.nam_in(slot as usize, PEDAL_UNIT).lite, "stays");
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)));
+    // With an amp at A2-Lite it may be full again.
+    m.apply(TonexIntent::SetNamLite { unit: 1, lite: true });
+    run(&mut m, 2.0, |_| false);
+    m.apply(TonexIntent::SetNamLite { unit: PEDAL_UNIT, lite: false });
+    run(&mut m, 2.0, |_| false);
+    assert!(!m.nam_in(slot as usize, PEDAL_UNIT).lite);
+    m.apply(TonexIntent::RevertSlot(slot));
+    run(&mut m, 3.0, |_| false);
+    assert!(m.nam_in(slot as usize, PEDAL_UNIT).lite && !m.is_slot_dirty(slot));
+}
+
 /// The connection breaks while a file is on its way: it is sent again by itself.
 #[test]
 #[ignore = "needs a running pi_host"]

@@ -2,11 +2,11 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
-## v0.22.2, not published yet
+## v0.22.3, not published yet
 
 - Effects you can load: the Modulation 1 block installs effects from files (.rfx) on the Pi, after asking, from a paired app. An effect that crashes or takes too long is stopped, and one that hangs the Pi is left out after a restart.
 - Stage Phaser, the first of them: 4 to 12 stages in stereo, four shapes of the sweep.
-- IR Reverb, a new type in the reverb block: plays impulse responses from WAV files, up to 10 seconds in stereo, with Decay, High cut, Low cut, Width and Pre-delay. The Pi keeps up to 100 files for all presets. The long part of the reverb runs on a processor core of its own.
+- IR Reverb, a new type in the reverb block: plays impulse responses from WAV files, up to 10 seconds in stereo, with Decay, High cut, Low cut, Width and Pre-delay. The Pi keeps up to 100 files for all presets. The long part of the reverb runs on a processor core of its own. With two A2-Full amps, the NAM pedal then plays A2-Lite: a third full capture is too much.
 - Lush Chorus: the Voices slider stands on whole voices only.
 - Edits that aren't saved yet are kept when the network drops out for a moment. They were gone before, and the saved preset played.
 - New cards run the processor at 1.8 GHz on the boards made for it (Raspberry Pi 4B from revision 1.4 on).

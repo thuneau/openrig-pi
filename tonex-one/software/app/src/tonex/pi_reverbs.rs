@@ -71,6 +71,33 @@ impl TonexManager {
         self.presets().iter().filter(|p| used(p)).count()
     }
 
+    /// Two amps at A2-Full and a reverb from a file leave the Pi no time for a third full capture: the NAM pedal
+    /// plays A2-Lite then. Switched-off blocks count, since a foot switch can bring them in at any time.
+    pub fn nam_pedal_must_be_lite(&self) -> bool {
+        let full_amp = |unit: usize, block: usize, ready: bool| {
+            ready && !self.empty_blocks[block] && self.fx[block].model == 0 && !self.live_nam[unit].lite
+        };
+        full_amp(0, FX_NAM1, self.nam1_ready)
+            && full_amp(1, FX_NAM2, self.nam2_ready)
+            && self.nam_pedal_block().is_some()
+            && self.chain_order.iter().any(|&b| (b as usize) < FX_NUM_BLOCKS && self.ir_reverb(b as usize).is_some_and(|n| n > 0))
+    }
+
+    /// Each frame, as any of the four can be the last to come in. No undo step of its own: it goes with what caused it.
+    fn hold_nam_pedal_lite(&mut self) {
+        let slot = self.active_slot;
+        let pedal = &self.live_nam[PEDAL_UNIT as usize];
+        if pedal.lite || !pedal.path.as_deref().is_some_and(|p| Path::new(p).exists()) || !self.nam_pedal_must_be_lite() {
+            return;
+        }
+        if self.selected_slot != slot || self.draft_replayed_slot != Some(slot) || self.is_browsing_other_setlist() || self.type_switch_pending() {
+            return;
+        }
+        self.apply_intent(TonexIntent::SetNamLite { unit: PEDAL_UNIT, lite: true });
+        self.stash_active_if_dirty();
+        self.status = Some("The NAM pedal plays A2-Lite now: with two full amps and an IR Reverb, a third full capture is too much for the Pi".into());
+    }
+
     pub(super) fn pick_reverb_file(&mut self, block: usize) {
         let dir = self.pi_reverbs.last_dir.clone().or_else(|| self.ir_history.last_dir.clone());
         crate::file_requests::open("Load a reverb", "Impulse response (.wav)", &["wav", "WAV"])
@@ -126,6 +153,7 @@ impl TonexManager {
     /// Each frame: the next piece, once the last one has arrived.
     pub(super) fn pump_reverb_upload(&mut self) {
         self.settle_reverb();
+        self.hold_nam_pedal_lite();
         let Some(s) = self.pi_reverbs.sending.as_mut() else { return };
         self.ctx.request_repaint_after(Duration::from_millis(5));
         let Some(dev) = self.device.as_mut() else { return };
