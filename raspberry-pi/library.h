@@ -57,7 +57,7 @@ public:
 	{
 		const pi_ir_io_t io={Size,Read,Write,Finish,Drop,Take,Give,Remote::Mount()};
 		pi_ir_open(&io);
-		for(;;) if(pi_ir_step()) CScheduler::Get()->Yield(); else CScheduler::Get()->MsSleep(20);
+		for(;;) CScheduler::Get()->MsSleep(pi_ir_step()?1:20);
 	}
 };
 }

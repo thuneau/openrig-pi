@@ -13,7 +13,7 @@ struct Audio
 	struct Slot { s32 in[PI_BLOCK],out[2*PI_BLOCK]; } slots[count];
 	alignas(64) unsigned head=0,tail=0,rx=0,tx=0,inPeak=0,outPeak=0;
 	unsigned underruns=0,dropped=0,malformed=0,level=0;
-	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0,between=0;
+	alignas(64) unsigned done=0,blocks=0,busy=0,worst=0,late=0,between=0,calmWorst=0,calmLate=0;
 	unsigned write=0,read=0; // places in slots
 	bool primed=false;
 	unsigned reserve=144;	// samples held against dropouts, as wanted and as playing now

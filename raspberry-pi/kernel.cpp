@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.21.1"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.21.2"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -172,7 +172,7 @@ static Audio audio;
 static void Cores (unsigned n)
 {
 	pi_par_want(n==2);
-	Store(audio.worst,0);Store(audio.between,0);Store(audio.late,0);
+	Store(audio.worst,0);Store(audio.calmWorst,0);Store(audio.calmLate,0);Store(audio.between,0);Store(audio.late,0);
 }
 
 class Engine final : public CMultiCoreSupport
@@ -215,6 +215,11 @@ public:
 			Store(audio.busy,Load(audio.busy)+dt);
 			Store(audio.blocks,Load(audio.blocks)+1);
 			if(dt>Load(audio.worst)) Store(audio.worst,dt);
+			if(pi_engine_calm()) // what playing itself costs, without changes of preset or reverb
+			{
+				if(dt>Load(audio.calmWorst)) Store(audio.calmWorst,dt);
+				if(dt>=PI_BLOCK_US) Store(audio.calmLate,Load(audio.calmLate)+1);
+			}
 			if(dt>=PI_BLOCK_US) Store(audio.late,Load(audio.late)+1);
 			if(seq%40==0) Publish();
 		}
@@ -524,11 +529,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u,\"calmmax\":%u,\"calmlate\":%u}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()));
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()),Load(audio.calmWorst),Load(audio.calmLate));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;

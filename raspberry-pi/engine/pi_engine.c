@@ -170,6 +170,14 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     }
 }
 
+int pi_engine_calm(void) {
+    static uint32_t calm, slot;
+    if (slot != dsp_state()->active_slot || pi_ir_making()) calm = 0u;
+    else if (calm < 1000000u / PI_BLOCK_US) calm++;
+    slot = dsp_state()->active_slot;
+    return calm >= 1000000u / PI_BLOCK_US;
+}
+
 int pi_engine_idle(void) {
     /* A preset change in progress goes first, as on the pedal. */
     if (dsp_background_step()) return 1;

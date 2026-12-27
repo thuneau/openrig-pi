@@ -42,6 +42,8 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]); 
 uint32_t pi_out_cut(void);
 void     pi_out_set(uint32_t cut);
 
+/* Nothing has changed for a second: no new preset, no reverb being prepared. Once per block. */
+int  pi_engine_calm(void);
 int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */
 void pi_engine_command(unsigned op, unsigned value);
 void pi_engine_status(pi_status_t *out);

@@ -11,6 +11,7 @@ uint32_t board_cycles(void) { return 0u; }
 #endif
 uint32_t qspi_crc32(const uint8_t *d, uint32_t n) { uint32_t c = ~0u; while (n--) { c ^= *d++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return ~c; }
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
+uint32_t qspi_crc32_update(uint32_t c, const uint8_t *d, uint32_t n) { while (n--) { c ^= *d++; for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u))); } return c; }
 static float rnd(void) { static uint32_t s = 1u; s = s * 1664525u + 1013904223u; return (float)(int32_t)s * (1.0f / 2147483648.0f); }
 static uint8_t *g_card[PI_IR_COUNT + 1], *g_part; static uint32_t g_len[PI_IR_COUNT + 1], g_part_len;
 static int g_allocs, g_full;
@@ -60,11 +61,13 @@ int main(void) {
     for (unsigned b = B1; b <= B2; b *= B2 / B1) {
         static float a[2 * B2], s[2 * B2], y[2 * B2];
         for (unsigned i = 0; i < 2 * b; i++) a[i] = rnd();
-        real_fft(a, s, g_t, b);
+        split(a, 2 * b, s, b);
+        real_fft(s, g_t, b);
         double re = 0, im = 0; const unsigned k = 7;
         for (unsigned i = 0; i < 2 * b; i++) { re += a[i] * cos(M_PI * k * i / b); im -= a[i] * sin(M_PI * k * i / b); }
         CHECK(fabs(re - s[k]) < 2e-3 && fabs(im - s[b + k]) < 2e-3);
-        real_ifft(s, y, g_t, b);
+        real_ifft(s, g_t, b);
+        for (unsigned i = 0; i < b; i++) { y[2 * i] = s[i]; y[2 * i + 1] = s[b + i]; }
         float worst = 0; for (unsigned i = 0; i < 2 * b; i++) worst = fmaxf(worst, fabsf(y[i] / (float)b - a[i]));
         CHECK(worst < 2e-6f);
     }

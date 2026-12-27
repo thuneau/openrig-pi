@@ -75,10 +75,9 @@ static void fft(float *restrict re, float *restrict im, float *restrict t, unsig
     }
     if (ar != re) { memcpy(re, ar, n * sizeof(float)); memcpy(im, ai, n * sizeof(float)); }
 }
-/* 2b real samples -> b bins, the last (real) one kept as the first one's imaginary part. */
-static void real_fft(const float *x, float *restrict out, float *restrict t, unsigned b) {
+/* 2b real samples, the even ones first (split), -> b bins, the last (real) one kept as the first one's imaginary part. */
+static void real_fft(float *restrict out, float *restrict t, unsigned b) {
     float *restrict re = out, *restrict im = out + b;
-    for (unsigned i = 0; i < b; i++) { re[i] = x[2u * i]; im[i] = x[2u * i + 1u]; }
     fft(re, im, t, b);
     const float dc = re[0];
     re[0] = dc + im[0];
@@ -94,8 +93,13 @@ static void real_fft(const float *x, float *restrict out, float *restrict t, uns
         re[j] = ar - wr; im[j] = wi - ai;
     }
 }
-/* The other way, without the factor: the result is b times too big. Destroys `in`. */
-static void real_ifft(float *restrict in, float *x, float *restrict t, unsigned b) {
+/* n samples and zeros after them, split. */
+static void split(const float *restrict x, unsigned n, float *restrict out, unsigned b) {
+    for (unsigned i = 0; i < n / 2u; i++) { out[i] = x[2u * i]; out[b + i] = x[2u * i + 1u]; }
+    for (unsigned i = n / 2u; i < b; i++) out[i] = out[b + i] = 0.0f;
+}
+/* The other way, in place, without the factor: the result is b times too big. */
+static void real_ifft(float *restrict in, float *restrict t, unsigned b) {
     float *restrict re = in, *restrict im = in + b;
     const float dc = re[0], last = im[0];
     re[0] = 0.5f * (dc + last);
@@ -111,7 +115,6 @@ static void real_ifft(float *restrict in, float *x, float *restrict t, unsigned 
         re[j] = ar + bi; im[j] = br - ai;
     }
     fft(im, re, t, b); /* swapped: backwards */
-    for (unsigned i = 0; i < b; i++) { x[2u * i] = re[i]; x[2u * i + 1u] = im[i]; }
 }
 static void to_half(const float *restrict x, half *restrict y, unsigned n) {
 #if defined(__aarch64__)
@@ -158,19 +161,19 @@ static uint32_t g_got;
 /* What core 1 wants from core 0: 0 nothing, 1 store, 2 remove, 3 done. */
 static uint32_t g_job, g_job_file, g_job_bytes, g_job_result;
 
-static int sound(const pi_ir_t *f, uint32_t bytes) {
+static int sound(const pi_ir_t *f, uint32_t bytes) { /* but for its checksum */
     return bytes >= sizeof *f && f->magic == PI_IR_MAGIC && f->bytes == bytes && f->chunks >= 1u && f->chunks <= PI_IR_CHUNKS &&
            (f->channels == 1u || f->channels == 2u) && PI_IR_BYTES(f->chunks, f->channels) == bytes && !f->name[31] &&
-           f->decay > 0.01f && f->decay < 100.0f && qspi_crc32((const uint8_t *)f + 8, bytes - 8u) == f->crc;
+           f->decay > 0.01f && f->decay < 100.0f;
 }
 
 /* core 0 */
 static pi_ir_io_t g_io;
 static uint32_t g_scan;             /* the next file to load; 0 = not open yet */
 static uint8_t *g_new;              /* the one being loaded or stored */
-static uint32_t g_new_file, g_new_bytes, g_new_at;
+static uint32_t g_new_file, g_new_bytes, g_new_at, g_new_crc;
 static const pi_ir_t *g_old;        /* out of the library, maybe still being read */
-static uint32_t g_files;
+static uint32_t g_files, g_copied;
 
 void pi_ir_open(const pi_ir_io_t *io) { g_io = *io; g_scan = io->keeps ? 1u : PI_IR_COUNT + 1u; }
 static void put(uint32_t file, const pi_ir_t *f) {
@@ -184,8 +187,15 @@ static int finish(uint32_t result) {
     ST(g_job, 3u);
     return 1;
 }
+/* The checksum of the next piece; it leaves out the header's first 8 bytes, which hold it. */
+static void check(uint32_t at, uint32_t n) {
+    if (!at) { g_new_crc = 0xFFFFFFFFu; at = 8u; n -= 8u; }
+    g_new_crc = qspi_crc32_update(g_new_crc, g_new + at, n);
+}
+/* In small pieces, with pauses in between (library.h): a whole file at once would push the amps' captures out of the
+ * cache the cores share. */
 int pi_ir_step(void) {
-    enum { PIECE = 16384 };
+    enum { PIECE = 8192 };
     if (!g_scan) return 0;
     if (g_old) {
         if (__atomic_load_n(&g_reading, __ATOMIC_SEQ_CST) == g_old) return 0; /* soon */
@@ -203,9 +213,11 @@ int pi_ir_step(void) {
         }
         const uint32_t n = g_new_bytes - g_new_at < PIECE ? g_new_bytes - g_new_at : PIECE;
         int ok = g_io.read((int)g_scan, g_new_at, g_new + g_new_at, n);
+        check(g_new_at, n);
         g_new_at += n;
         if (ok && g_new_at < g_new_bytes) return 1;
-        if (ok && sound((const pi_ir_t *)(void *)g_new, g_new_bytes)) put(g_scan, (const pi_ir_t *)(void *)g_new);
+        const pi_ir_t *f = (const pi_ir_t *)(void *)g_new;
+        if (ok && sound(f, g_new_bytes) && ~g_new_crc == f->crc) put(g_scan, (const pi_ir_t *)(void *)g_new);
         else g_io.release(g_new);
         g_new = 0;
         g_scan++;
@@ -224,8 +236,19 @@ int pi_ir_step(void) {
         g_new_bytes = g_job_bytes;
         g_new = (uint8_t *)g_io.alloc(g_new_bytes);
         if (!g_new) return finish(1u);
-        memcpy(g_new, g_up, g_new_bytes);
-        g_new_at = 0u;
+        g_new_at = g_copied = 0u;
+        return 1;
+    }
+    if (g_copied < g_new_bytes) {
+        const uint32_t n = g_new_bytes - g_copied < PIECE ? g_new_bytes - g_copied : PIECE;
+        memcpy(g_new + g_copied, g_up + g_copied, n);
+        check(g_copied, n);
+        g_copied += n;
+        if (g_copied == g_new_bytes && ~g_new_crc != ((const pi_ir_t *)(void *)g_new)->crc) {
+            g_io.release(g_new);
+            g_new = 0;
+            return finish(3u);
+        }
         return 1;
     }
     if (g_io.keeps) {
@@ -321,9 +344,9 @@ typedef struct {
     /* ...and for itself */
     half x1[2][P1][2u * B1] ALIGNED;
     half x2[2][P2][2u * B2] ALIGNED;
-    float sum[2][2][2u * B2] ALIGNED;       /* old and new bank, left and right */
+    float sum[2][2u * B2] ALIGNED;          /* of the new response, and of an old one that fades */
     uint64_t next1, next2, job_k, job_first, job_from, job_at, made_at, gap1, gap2;
-    uint32_t cur1, cur2, seen1, seen2, job, job_steps, job_ep, job_old, job_new, job_p;
+    uint32_t cur1, cur2, seen1, seen2, job, job_steps, job_all, job_ch, job_ep, job_old, job_new, job_p;
     uint32_t making, make_at;               /* the bank under construction */
     const pi_ir_t *make_from;
     bank_t bank[2];
@@ -351,6 +374,7 @@ void pi_ir_init(void *mem) {
     ST(g_conv, two); /* last: core 3 may be waiting for it */
 }
 uint32_t pi_ir_late(void) { return LD(g_late); }
+int pi_ir_making(void) { return g_conv && (LD(g_conv[0].making) != NOBODY || LD(g_conv[1].making) != NOBODY); }
 uint32_t pi_ir_busy(void) { return LD(g_busy); }
 
 /* e^-x, x >= 0 */
@@ -398,8 +422,11 @@ static uint32_t blocks(uint32_t len, uint32_t from, uint32_t b, uint32_t most) {
 
 /* core 3: a small piece of a new bank. 1 = did something */
 static int make(conv_t *c) {
+    /* One piece for every block of the engine. The big ones go through a lot of memory (see big_block), so they take
+     * their time: 1.5 ms each, or 4 when the reverb plays already and they are not needed for long. */
     const uint64_t now = LD(c->at);
-    if (now == c->made_at) return 0; /* one piece for every block of the engine */
+    const int big = c->making != NOBODY && c->make_at > 2u * (1u + c->bank[c->making].n1);
+    if (now - c->made_at < (!big ? 1u : c->latest == c->making ? 192u : 72u)) return 0;
     if (c->making == NOBODY) {
         const uint32_t want = LD(c->want), file = want & 127u, latest = c->latest;
         const uint32_t no = file && file <= PI_IR_COUNT ? __atomic_load_n(&g_lib_no[file], __ATOMIC_SEQ_CST) : 0u;
@@ -445,8 +472,8 @@ static int make(conv_t *c) {
     }
     if (f && p - 1u < k->n1) {
         fetch(f, k->want, ch, HEAD + (p - 1u) * B1, g_x, B1);
-        memset(g_x + B1, 0, B1 * sizeof(float));
-        real_fft(g_x, g_f, g_t, B1);
+        split(g_x, B1, g_f, B1);
+        real_fft(g_f, g_t, B1);
         k->m1[ch][p - 1u] = bins_of(g_f, B1);
         to_half(g_f, k->s1[ch][p - 1u], 2u * B1);
         return 1;
@@ -454,8 +481,8 @@ static int make(conv_t *c) {
     if (f && p - 1u - k->n1 < k->all2) {
         const uint32_t j = p - 1u - k->n1;
         fetch(f, k->want, ch, FROM2 + j * B2, g_x, B2);
-        memset(g_x + B2, 0, B2 * sizeof(float));
-        real_fft(g_x, g_f, g_t, B2);
+        split(g_x, B2, g_f, B2);
+        real_fft(g_f, g_t, B2);
         k->m2[ch][j] = bins_of(g_f, B2);
         to_half(g_f, k->s2[ch][j], 2u * B2);
         if (ch) k->n2 = j + 1u;
@@ -469,15 +496,23 @@ static int make(conv_t *c) {
 /* The last two blocks of input, up to the end of block k. */
 static void window(const conv_t *c, unsigned ch, uint64_t k, unsigned b, uint64_t from) {
     const uint64_t at = k * b - b; /* block 0 is never asked for */
-    for (unsigned i = 0; i < 2u * b; i++) g_x[i] = at + i >= from ? c->in[ch][(at + i) & (RING - 1u)] : 0.0f;
+    const float *in = c->in[ch];
+    for (unsigned i = 0; i < b; i++) {
+        const uint64_t t = at + 2u * i;
+        g_f[i]     = t >= from      ? in[t & (RING - 1u)] : 0.0f;
+        g_f[b + i] = t + 1u >= from ? in[(t + 1u) & (RING - 1u)] : 0.0f;
+    }
 }
+/* The second half of what comes back is the result. With an old response as well, from that one to the new. */
 static void deliver(float *sum, float *sum_old, float *out, unsigned b) {
     const float g = 1.0f / (float)b;
-    real_ifft(sum, g_x, g_t, b);
-    if (!sum_old) { for (unsigned i = 0; i < b; i++) out[i] = g * g_x[b + i]; return; }
-    for (unsigned i = 0; i < b; i++) out[i] = g * g_x[b + i] * ((float)i + 0.5f) * g;
-    real_ifft(sum_old, g_x, g_t, b);
-    for (unsigned i = 0; i < b; i++) out[i] += g * g_x[b + i] * (1.0f - ((float)i + 0.5f) * g);
+    real_ifft(sum, g_t, b);
+    if (sum_old) real_ifft(sum_old, g_t, b);
+    for (unsigned i = 0; i < b; i++) {
+        const unsigned j = b / 2u + i / 2u + (i & 1u) * b;
+        const float w = ((float)i + 0.5f) * g;
+        out[i] = g * (sum_old ? w * sum[j] + (1.0f - w) * sum_old[j] : sum[j]);
+    }
 }
 static int small_block(conv_t *c) {
     const uint64_t at = LD(c->at);
@@ -491,7 +526,7 @@ static int small_block(conv_t *c) {
     c->seen1 = ep;
     for (unsigned ch = 0; ch < 2u; ch++) {
         window(c, ch, k, B1, from);
-        real_fft(g_x, g_f, g_t, B1);
+        real_fft(g_f, g_t, B1);
         to_half(g_f, c->x1[ch][k % P1], 2u * B1);
         const int two = was != NOBODY && was != is;
         memset(g_s, 0, sizeof g_s);
@@ -508,14 +543,11 @@ static int small_block(conv_t *c) {
     ST(c->done1, k + 1u);
     return 1;
 }
-/* In pieces: a small one may be due any time. And one piece for every 24 samples: that is done after 60 of the 85 ms
- * there are. All at once it would push the amps' captures out of the cache the cores share, and they would be late. */
+/* In pieces, spread over 75 of the 85 ms there are. All at once they would push the amps' captures out of the cache
+ * the cores share, and those would be late; and a small block may be due any time. */
 static int big_block(conv_t *c) {
     const uint64_t at = LD(c->at);
-    if (c->job && c->job_steps > (at - c->job_at) / 24u) return 0;
-    c->job_steps++;
     if (!c->job) {
-        c->job_steps = 0u;
         if (at < (c->next2 + 1u) * B2) return 0;
         if (at > (c->next2 + 2u) * B2 + B2 / 2u) c->next2 = c->gap2 = at / B2 - 1u;
         c->job_k = c->next2++;
@@ -526,35 +558,40 @@ static int big_block(conv_t *c) {
         c->job_old = c->job_ep == c->seen2 ? c->cur2 : NOBODY;
         c->seen2 = c->job_ep;
         c->job_new = c->cur2 = LD(c->latest);
-        c->job_p = 0u;
-        memset(c->sum, 0, sizeof c->sum);
+        if (c->job_old == c->job_new) c->job_old = NOBODY;
+        uint32_t n = c->job_new == NOBODY ? 0u : c->bank[c->job_new].all2;
+        if (c->job_old != NOBODY && c->bank[c->job_old].all2 > n) n = c->bank[c->job_old].all2;
+        c->job_all = 2u * (n + 3u);
+        c->job_steps = c->job_ch = 0u;
         c->job = 1u;
         return 1;
     }
+    if ((uint64_t)c->job_steps * 3600u > (at - c->job_at) * c->job_all) return 0;
+    c->job_steps++;
     const uint64_t k = c->job_k;
-    const int two = c->job_old != NOBODY && c->job_old != c->job_new;
-    if (c->job <= 2u) {
-        const unsigned ch = c->job - 1u;
+    const uint32_t is = c->job_new, was = c->job_old, ch = c->job_ch;
+    const unsigned slot = (unsigned)(k % OUT2);
+    if (c->job == 1u) {
         window(c, ch, k, B2, c->job_from);
-        real_fft(g_x, g_f, g_t, B2);
+        real_fft(g_f, g_t, B2);
         to_half(g_f, c->x2[ch][k % P2], 2u * B2);
-        c->job++;
+        memset(c->sum[0], 0, sizeof c->sum[0]);
+        if (was != NOBODY) memset(c->sum[1], 0, sizeof c->sum[1]);
+        c->job_p = 0u;
+        c->job = 2u;
         return 1;
     }
-    if (c->job == 3u) {
+    if (c->job == 2u) {
         const uint32_t p = c->job_p++;
-        const uint32_t n = c->job_new == NOBODY ? 0u : c->bank[c->job_new].n2, m = two ? c->bank[c->job_old].n2 : 0u;
-        if ((p >= n && p >= m) || p > k || k - p < c->job_first) { c->job = 4u; return 1; }
-        for (unsigned ch = 0; ch < 2u; ch++) {
-            const half *x = c->x2[ch][(k - p) % P2];
-            if (p < n) add_product(c->sum[1][ch], x, c->bank[c->job_new].s2[ch][p], B2, c->bank[c->job_new].m2[ch][p]);
-            if (p < m) add_product(c->sum[0][ch], x, c->bank[c->job_old].s2[ch][p], B2, c->bank[c->job_old].m2[ch][p]);
-        }
+        const uint32_t n = is == NOBODY ? 0u : c->bank[is].n2, m = was == NOBODY ? 0u : c->bank[was].n2;
+        if ((p >= n && p >= m) || p > k || k - p < c->job_first) { c->job = 3u; return 1; }
+        const half *x = c->x2[ch][(k - p) % P2];
+        if (p < n) add_product(c->sum[0], x, c->bank[is].s2[ch][p], B2, c->bank[is].m2[ch][p]);
+        if (p < m) add_product(c->sum[1], x, c->bank[was].s2[ch][p], B2, c->bank[was].m2[ch][p]);
         return 1;
     }
-    const unsigned slot = (unsigned)(k % OUT2), ch = c->job - 4u;
-    deliver(c->sum[1][ch], two ? c->sum[0][ch] : 0, &c->o2[ch][slot * B2], B2);
-    if (ch == 0u) { c->job = 5u; return 1; }
+    deliver(c->sum[0], was != NOBODY ? c->sum[1] : 0, &c->o2[ch][slot * B2], B2);
+    if (ch == 0u) { c->job_ch = 1u; c->job = 1u; return 1; }
     c->of2[slot] = k + 1u;
     c->ep2[slot] = c->job_ep;
     ST(c->done2, k + 1u);

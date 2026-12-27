@@ -43,7 +43,7 @@ static void add(int n, float secs, float decay, const char *name) { /* noise, as
     for (uint32_t k = 0; k < 2 * chunks; k++) s[k] *= (float)(2.5 / sqrt(e / 2));
     f->crc = qspi_crc32((uint8_t *)f + 8, bytes - 8);
     for (uint32_t a = 0; a < bytes; a += 252) pi_ir_piece(a, (uint8_t *)f + a, bytes - a < 252 ? bytes - a : 252);
-    CHECK(pi_ir_store(n, bytes, f->crc), "upload"); pi_ir_step(); pi_ir_step(); pi_ir_step(); int w; CHECK(pi_ir_result(&w) == 2 && w == n, "store"); free(f);
+    CHECK(pi_ir_store(n, bytes, f->crc), "upload"); for (int i = 0; i < 2000; i++) pi_ir_step(); int w; CHECK(pi_ir_result(&w) == 2 && w == n, "store"); free(f);
 }
 static void *take(uint32_t n) { return aligned_alloc(64, (n + 63) & ~63u); }
 int main(void) {

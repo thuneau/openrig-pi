@@ -67,6 +67,7 @@ void pi_ir_reset(int inst);         /* forget what was played */
 uint32_t pi_ir_process(int inst, const float *l, const float *r, float *ol, float *or_, unsigned n,
                        int file, float decay, uint32_t predelay /* samples, up to 12000 */);
 uint32_t pi_ir_late(void);          /* blocks that weren't ready in time, since the start */
+int      pi_ir_making(void);        /* a response is being prepared: after a change of preset, file or Decay */
 uint32_t pi_ir_busy(void);          /* microseconds core 3 has worked, wraps */
 #ifdef __cplusplus
 }
