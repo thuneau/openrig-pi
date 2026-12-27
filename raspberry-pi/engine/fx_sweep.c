@@ -1,4 +1,4 @@
-/* Lush Chorus, Wide Chorus, Jet Flanger and Endless Flanger: copies of the guitar whose delay moves.
+/* Lush Chorus, Wide Chorus, True TZF (through-zero flanger) and Endless Flanger: copies of the guitar whose delay moves.
  *
  * Lush Chorus: up to eight voices, spread from left to right. Each has a speed of its own and drifts by a
  * random walk besides, so they never fall into step and the whole doesn't go up and down like one wave.
@@ -7,7 +7,7 @@
  * Wide Chorus: two delays a side that move against each other and rest at the ends, as in the studio
  * choruses of the late 1970s. What they add is mostly the difference between the sides, so the middle stays
  * clear and the sound opens up; in mono little of it is left.
- * Jet Flanger: the copy runs up to the guitar and through it, as with two tape machines. A copy that is
+ * True TZF: the copy runs up to the guitar and through it, as with two tape machines. A copy that is
  * ahead by some time makes the same comb as one that is late by it, so the delay turns around at zero and
  * the guitar needn't wait for it: no latency.
  * Endless Flanger: several copies that all sweep the same way, each fading in at one end and out at the other
@@ -88,12 +88,17 @@ static void follow_all(sweep_t *s, const float *k) {
     follow(&s->own, k[SWEEP_OWN], s->running);   follow(&s->own2, k[SWEEP_OWN2], s->running);
 }
 
+static float whole(float x) { return (float)(int)(x + 0.5f); }
+
 static void lush(void *mem, const float *il, const float *ir, float *ol, float *or_, unsigned n, const float knob[RIG_FX_KNOBS]) {
     static const float SPEED[VOICES] = { 1.0f, 0.83f, 1.19f, 0.71f, 1.09f, 0.91f, 1.31f, 0.77f };
     static const float PLACE[VOICES] = { -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, 0.8f, -0.8f };
     static const float LATE[VOICES] = { 0.0f, 0.13f, 0.31f, 0.44f, 0.58f, 0.69f, 0.87f, 1.0f };
     sweep_t *s = (sweep_t *)mem;
-    follow_all(s, knob); listen(s, il, ir, n);
+    float k2[RIG_FX_KNOBS];
+    for (unsigned i = 0; i < RIG_FX_KNOBS; i++) k2[i] = knob[i];
+    k2[SWEEP_OWN] = whole(knob[SWEEP_OWN]); /* a voice comes and goes softly, but there are no parts of one */
+    follow_all(s, k2); listen(s, il, ir, n);
     const float dt = (float)n / 48000.0f, voices = clamp(s->own, 2.0f, 8.0f);
     /* the delay swings by up to 6 ms, or by what makes 2 % (35 cents) of detune */
     const float hz = s->rate > 0.01f ? s->rate : 0.01f;
@@ -221,7 +226,7 @@ const rig_fx_t fx_sweep[SWEEP_TYPES] = {
       { "Tone", 0.0f, 1.0f, 0.9f, "" }, { "Voices", 2.0f, 8.0f, 8.0f, "" }, { "Spacing", 2.0f, 40.0f, 14.0f, "ms" } }, start, lush },
     { RIG_FX_VERSION, "Wide Chorus", sizeof(sweep_t), SWEEP_KNOBS, { RATE, DEPTH, { "Width", 0.0f, 1.0f, 0.75f, "" },
       { "Tone", 0.0f, 1.0f, 0.5f, "" }, { "Delay", 0.0f, 20.0f, 3.0f, "ms" }, { "", 0.0f, 1.0f, 0.0f, "" } }, start, wide },
-    { RIG_FX_VERSION, "Jet Flanger", sizeof(sweep_t), SWEEP_KNOBS, { RATE, DEPTH, { "Feedback", 0.0f, 1.0f, 0.4f, "" },
+    { RIG_FX_VERSION, "True TZF", sizeof(sweep_t), SWEEP_KNOBS, { RATE, DEPTH, { "Feedback", 0.0f, 1.0f, 0.4f, "" },
       { "Tone", 0.0f, 1.0f, 1.0f, "" }, { "Stereo", 0.0f, 1.0f, 0.3f, "" }, { "Phase", 0.0f, 1.0f, 0.0f, "" } }, start, jet },
     { RIG_FX_VERSION, "Endless Flanger", sizeof(sweep_t), SWEEP_KNOBS, { RATE, DEPTH, { "Feedback", 0.0f, 1.0f, 0.6f, "" },
       { "Tone", 0.0f, 1.0f, 1.0f, "" }, { "Stereo", 0.0f, 1.0f, 0.5f, "" }, { "Direction", 0.0f, 1.0f, 0.0f, "" } }, start, endless },

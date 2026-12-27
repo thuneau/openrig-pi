@@ -45,7 +45,7 @@ The reverb block's third extra setting (1 to 6, in this order) chooses it; 1, 2 
 |---|---|---|
 | Lush Chorus: 2 to 8 voices | Tri-Chorus | Tone, Voices, Spacing |
 | Wide Chorus: two delays a side, resting at the ends | Stereo Chorus | Tone, Delay |
-| Jet Flanger: through zero, without latency | Jet Thru-Zero Flanger | Tone, Stereo, silent at zero |
+| True TZF: a flanger through zero, without latency | Jet Thru-Zero Flanger | Tone, Stereo, silent at zero |
 | Endless Flanger: barber pole | Classic Flanger | Tone, Stereo, rising |
 
 Rate runs from 0.03 to 8 Hz in even steps of pitch, so a ToneX plays the preset at another speed. Test: `engine/test/sweep_test.c`.

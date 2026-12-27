@@ -2,13 +2,14 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
-## v0.20.0, 2026-12-27
+## v0.20.1, 2026-12-27
 
 - Four modulation effects of the Pi's own, in the Modulation 1 section:
   - Lush Chorus: 2 to 8 voices from left to right, each drifting in its own way.
   - Wide Chorus: a studio rack chorus that opens up the sides and leaves the middle clear.
-  - Jet Flanger: the sweep rushes right through zero, as with two tape machines, and adds no latency.
+  - True TZF: a flanger whose sweep rushes right through zero, as with two tape machines, and adds no latency.
   - Endless Flanger: a barber pole, falling or rising for ever.
+- The app shows this project's version in its title, no longer that of the OpenRig app it is made from, and tells you when a newer release is on GitHub.
 - Fixed: a click when changing presets with a chorus, flanger or phaser behind a delay or reverb.
 
 A ToneX plays the nearest ordinary type instead.

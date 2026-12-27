@@ -8993,7 +8993,8 @@ fn pi_mod_chips(ui: &mut egui::Ui, blk: usize, own: Option<usize>, out: &mut Vec
                     block: blk,
                     model: fx_encode_model(blk, FX_MOD, *sub),
                     params: START[i],
-                    extra: [0, 0, i as u8 + 1, 0],
+                    // A new True TZF goes through silence: that's what it's for.
+                    extra: [0, 0, i as u8 + 1, if i == 2 { 127 } else { 0 }],
                 }));
             }
         }
@@ -9018,7 +9019,7 @@ fn show_pi_mod(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, i: usize, p:
     let between = |lo: f32, hi: f32| move |v: u8| lo + f32::from(v.max(1) - 1) * (hi - lo) / 126.0;
     match i {
         0 => {
-            v16_ext_p_slider(ui, tonex, blk, 1, "Voices", "How many voices, 2 to 8", 127, move |v| format!("{:.1}", between(2.0, 8.0)(v)), out);
+            v16_ext_p_slider(ui, tonex, blk, 1, "Voices", "How many voices, 2 to 8", 127, move |v| format!("{:.0}", between(2.0, 8.0)(v)), out);
             v16_ext_p_slider(ui, tonex, blk, 3, "Spacing", "How far the voices lie apart in time: close is a chorus, far is a crowd", 41, move |v| format!("{:.0} ms", between(2.0, 40.0)(v)), out);
         }
         1 => v16_ext_p_slider(ui, tonex, blk, 1, "Delay", "How late the effect comes: more is wider and less tight", 20, move |v| format!("{:.1} ms", between(0.0, 20.0)(v)), out),

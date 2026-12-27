@@ -55,7 +55,7 @@ pub fn is_nam_pedal(block: usize, model: u8, extra: [u8; 4]) -> bool {
 
 /// The Pi's own modulation effects (`raspberry-pi/engine/fx_sweep.c`): the type each one is stored as, which
 /// is what a ToneX plays instead, and its name. The block's third extra setting is the number here plus 1.
-pub const PI_MODS: [(u8, &str); 4] = [(1, "Lush Chorus"), (0, "Wide Chorus"), (3, "Jet Flanger"), (2, "Endless Flanger")];
+pub const PI_MODS: [(u8, &str); 4] = [(1, "Lush Chorus"), (0, "Wide Chorus"), (3, "True TZF"), (2, "Endless Flanger")];
 
 /// Which of [`PI_MODS`] a modulation block of type `sub` with these extra settings is.
 pub fn pi_mod(sub: u8, extra: [u8; 4]) -> Option<usize> {

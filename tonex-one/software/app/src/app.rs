@@ -50,7 +50,7 @@ impl RigModule for TonexOneRig {
         AppMeta {
             product_name: if pi { PI_PRODUCT_NAME } else { PRODUCT_NAME }.into(),
             target_subtitle: if pi { "for Raspberry Pi" } else { "for ToneX One" }.into(),
-            version: ver.into(),
+            version: if pi { crate::pi_menu::version() } else { ver }.into(),
             github_repo: if pi { "thuneau/openrig-pi" } else { "askitcommv-bit/openrig-tonex-one" }.into(),
             exe_prefix: if pi { "OpenRig-Pi-v" } else { "OpenRig-for-ToneX-One-v" }.into(),
             user_agent: format!("OpenRig-for-ToneX-One/{ver}"),

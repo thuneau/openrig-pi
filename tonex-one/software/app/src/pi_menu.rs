@@ -161,6 +161,13 @@ fn image_files() -> Vec<(String, PathBuf)> {
     v
 }
 
+/// The version of this window: the one of the Raspberry Pi's image it brings along, which has the project's
+/// own numbers. The crate's number is that of the OpenRig app it is made from.
+pub fn version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| PI_IMAGE.and_then(|i| admin::image_version(i).ok()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()))
+}
+
 impl PiMenu {
     fn busy(&self) -> bool {
         self.job_rx.is_some()
