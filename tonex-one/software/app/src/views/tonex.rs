@@ -9124,6 +9124,8 @@ fn show_ir_reverb(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, number: u
     });
     if let Some((part, name)) = lib.progress() {
         ui.add(egui::ProgressBar::new(part).desired_width(360.0).text(if part < 1.0 { format!("Sending \"{name}\"") } else { format!("The Pi stores \"{name}\"") }));
+    } else if let Some(why) = &lib.failed {
+        ui.label(RichText::new(why).size(11.5).color(theme::WARN));
     } else if number == 0 || lib.name(number).is_none() {
         ui.label(RichText::new("No file: the block passes your signal through").size(11.0).color(theme::MUTED));
     }

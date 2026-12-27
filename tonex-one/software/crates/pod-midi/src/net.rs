@@ -79,7 +79,7 @@ impl Net {
             match TcpStream::connect_timeout(&a, CONNECT_WAIT) {
                 Ok(stream) => {
                     stream.set_nodelay(true)?;
-                    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+                    stream.set_write_timeout(Some(Duration::from_secs(8)))?;
                     stream.set_read_timeout(Some(SILENCE))?;
                     return Ok(Net { stream });
                 }

@@ -18,6 +18,16 @@
 #define OUT2  4u
 #define FADE  240u               /* 5 ms, a multiple of the block */
 #define NOBODY 99u
+#define QUIET 4e-4f              /* a frequency of a response this small is not heard: some 76 dB down */
+
+/* Spectra are kept in 16-bit floats. The cores share one megabyte of cache with the amps' captures, so what
+ * counts here is how much memory goes through it, and that it goes evenly: see big_block. */
+#if defined(__aarch64__)
+#include <arm_neon.h>
+typedef __fp16 half;
+#else
+typedef _Float16 half;
+#endif
 
 /* ---- FFT: Stockham, radix 2, real parts and imaginary parts apart ---- */
 static float *g_cos, *g_sin; /* B2 each, of 2 pi k / (2 B2) */
@@ -103,14 +113,39 @@ static void real_ifft(float *restrict in, float *x, float *restrict t, unsigned 
     fft(im, re, t, b); /* swapped: backwards */
     for (unsigned i = 0; i < b; i++) { x[2u * i] = re[i]; x[2u * i + 1u] = im[i]; }
 }
-static void add_product(float *restrict y, const float *restrict x, const float *restrict h, unsigned b) {
-    const float r0 = y[0] + x[0] * h[0], i0 = y[b] + x[b] * h[b];
-    for (unsigned k = 0; k < b; k++) {
+static void to_half(const float *restrict x, half *restrict y, unsigned n) {
+#if defined(__aarch64__)
+    for (unsigned i = 0; i < n; i += 4u) vst1_f16(y + i, vcvt_f16_f32(vld1q_f32(x + i)));
+#else
+    for (unsigned i = 0; i < n; i++) y[i] = (half)x[i];
+#endif
+}
+/* The first m of b bins, m a multiple of 8. */
+static void add_product(float *restrict y, const half *restrict x, const half *restrict h, unsigned b, unsigned m) {
+    if (!m) return;
+    const float r0 = y[0] + (float)x[0] * (float)h[0], i0 = y[b] + (float)x[b] * (float)h[b];
+#if defined(__aarch64__)
+    for (unsigned k = 0; k < m; k += 4u) {
+        const float32x4_t xr = vcvt_f32_f16(vld1_f16(x + k)), xi = vcvt_f32_f16(vld1_f16(x + b + k));
+        const float32x4_t hr = vcvt_f32_f16(vld1_f16(h + k)), hi = vcvt_f32_f16(vld1_f16(h + b + k));
+        vst1q_f32(y + k,     vfmsq_f32(vfmaq_f32(vld1q_f32(y + k), xr, hr), xi, hi));
+        vst1q_f32(y + b + k, vfmaq_f32(vfmaq_f32(vld1q_f32(y + b + k), xr, hi), xi, hr));
+    }
+#else
+    for (unsigned k = 0; k < m; k++) {
         const float xr = x[k], xi = x[b + k], hr = h[k], hi = h[b + k];
         y[k]     += xr * hr - xi * hi;
         y[b + k] += xr * hi + xi * hr;
     }
+#endif
     y[0] = r0; y[b] = i0;
+}
+/* How many bins of a response are worth calculating. */
+static uint16_t bins_of(const float *h, unsigned b) {
+    unsigned m = b;
+    while (m && h[m - 1u] * h[m - 1u] + h[b + m - 1u] * h[b + m - 1u] < QUIET * QUIET) m--;
+    if (!m && h[b] * h[b] >= QUIET * QUIET) m = b; /* b itself sits in the first one */
+    return (uint16_t)((m + 7u) & ~7u);
 }
 
 /* ---- the library ---- */
@@ -261,9 +296,10 @@ int pi_ir_info(int file, char name[32], float *seconds, uint32_t *channels) {
 /* ---- the convolution ---- */
 typedef struct {
     float head[2][HEAD] ALIGNED;            /* last sample first */
-    float s1[2][P1][2u * B1] ALIGNED;
-    float s2[2][P2][2u * B2] ALIGNED;
-    uint32_t n1, n2, frames, channels, want, no; /* no: g_lib_no of its file */
+    half s1[2][P1][2u * B1] ALIGNED;
+    half s2[2][P2][2u * B2] ALIGNED;
+    uint16_t m1[2][P1], m2[2][P2];          /* bins_of each */
+    uint32_t n1, n2, all2, /* blocks; of the big ones, all2 are to come */ frames, channels, want, no; /* no: g_lib_no of its file */
 } bank_t;
 typedef struct {
     /* written by the engine's core */
@@ -283,26 +319,27 @@ typedef struct {
     uint64_t done1, done2;
     uint32_t latest;                        /* the bank to play, NOBODY at first */
     /* ...and for itself */
-    float x1[2][P1][2u * B1] ALIGNED;
-    float x2[2][P2][2u * B2] ALIGNED;
+    half x1[2][P1][2u * B1] ALIGNED;
+    half x2[2][P2][2u * B2] ALIGNED;
     float sum[2][2][2u * B2] ALIGNED;       /* old and new bank, left and right */
-    uint64_t next1, next2, job_k, job_first, job_from, gap1, gap2;
-    uint32_t cur1, cur2, seen1, seen2, job, job_ep, job_old, job_new, job_p;
+    uint64_t next1, next2, job_k, job_first, job_from, job_at, made_at, gap1, gap2;
+    uint32_t cur1, cur2, seen1, seen2, job, job_steps, job_ep, job_old, job_new, job_p;
     uint32_t making, make_at;               /* the bank under construction */
     const pi_ir_t *make_from;
     bank_t bank[2];
 } conv_t;
 static conv_t *g_conv; /* two */
-static float *g_x, *g_t; /* 2 B2 each, core 3's */
+static float *g_x, *g_t, *g_f; /* 2 B2 each, core 3's */
 static float g_s[2u * B1] ALIGNED, g_s_old[2u * B1] ALIGNED;
 static uint32_t g_worker, g_late, g_busy;
 
-size_t pi_ir_bytes(void) { return 2u * sizeof(conv_t) + 6u * B2 * sizeof(float) + ((PI_IR_MAX + 63u) & ~63u); }
+size_t pi_ir_bytes(void) { return 2u * sizeof(conv_t) + 8u * B2 * sizeof(float) + ((PI_IR_MAX + 63u) & ~63u); }
 void pi_ir_init(void *mem) {
     conv_t *two = (conv_t *)mem;
     g_x = (float *)(two + 2);
     g_t = g_x + 2u * B2;
-    g_cos = g_t + 2u * B2;
+    g_f = g_t + 2u * B2;
+    g_cos = g_f + 2u * B2;
     g_sin = g_cos + B2;
     g_up = (uint8_t *)(g_sin + B2);
     fft_init();
@@ -361,6 +398,8 @@ static uint32_t blocks(uint32_t len, uint32_t from, uint32_t b, uint32_t most) {
 
 /* core 3: a small piece of a new bank. 1 = did something */
 static int make(conv_t *c) {
+    const uint64_t now = LD(c->at);
+    if (now == c->made_at) return 0; /* one piece for every block of the engine */
     if (c->making == NOBODY) {
         const uint32_t want = LD(c->want), file = want & 127u, latest = c->latest;
         const uint32_t no = file && file <= PI_IR_COUNT ? __atomic_load_n(&g_lib_no[file], __ATOMIC_SEQ_CST) : 0u;
@@ -387,6 +426,8 @@ static int make(conv_t *c) {
         k->n2 = blocks(k->frames, FROM2, B2, P2);
         memset(k->head, 0, sizeof k->head);
         c->make_from = f;
+        k->all2 = k->n2;
+        k->n2 = 0u;
         c->make_at = 0u;
         c->making = b;
         return 1;
@@ -394,6 +435,9 @@ static int make(conv_t *c) {
     bank_t *k = &c->bank[c->making];
     const pi_ir_t *f = c->make_from;
     const uint32_t step = c->make_at++, ch = step & 1u, p = step >> 1;
+    c->made_at = now;
+    /* If nothing of the reverb is heard yet, it can start: the big blocks come long before they are needed. */
+    if (p == 1u + k->n1 && !ch && LD(c->waits)) ST(c->latest, c->making);
     if (f && p == 0u) {
         fetch(f, k->want, ch, 0u, g_x, HEAD);
         for (unsigned i = 0; i < HEAD; i++) k->head[ch][HEAD - 1u - i] = g_x[i];
@@ -402,14 +446,19 @@ static int make(conv_t *c) {
     if (f && p - 1u < k->n1) {
         fetch(f, k->want, ch, HEAD + (p - 1u) * B1, g_x, B1);
         memset(g_x + B1, 0, B1 * sizeof(float));
-        real_fft(g_x, k->s1[ch][p - 1u], g_t, B1);
+        real_fft(g_x, g_f, g_t, B1);
+        k->m1[ch][p - 1u] = bins_of(g_f, B1);
+        to_half(g_f, k->s1[ch][p - 1u], 2u * B1);
         return 1;
     }
-    if (f && p - 1u - k->n1 < k->n2) {
+    if (f && p - 1u - k->n1 < k->all2) {
         const uint32_t j = p - 1u - k->n1;
         fetch(f, k->want, ch, FROM2 + j * B2, g_x, B2);
         memset(g_x + B2, 0, B2 * sizeof(float));
-        real_fft(g_x, k->s2[ch][j], g_t, B2);
+        real_fft(g_x, g_f, g_t, B2);
+        k->m2[ch][j] = bins_of(g_f, B2);
+        to_half(g_f, k->s2[ch][j], 2u * B2);
+        if (ch) k->n2 = j + 1u;
         return 1;
     }
     __atomic_store_n(&g_reading, (const pi_ir_t *)0, __ATOMIC_SEQ_CST);
@@ -442,14 +491,15 @@ static int small_block(conv_t *c) {
     c->seen1 = ep;
     for (unsigned ch = 0; ch < 2u; ch++) {
         window(c, ch, k, B1, from);
-        real_fft(g_x, c->x1[ch][k % P1], g_t, B1);
+        real_fft(g_x, g_f, g_t, B1);
+        to_half(g_f, c->x1[ch][k % P1], 2u * B1);
         const int two = was != NOBODY && was != is;
         memset(g_s, 0, sizeof g_s);
         if (two) memset(g_s_old, 0, sizeof g_s_old);
         for (unsigned p = 0; p < P1 && k - p >= first && p <= k; p++) {
-            const float *x = c->x1[ch][(k - p) % P1];
-            if (is != NOBODY && p < c->bank[is].n1) add_product(g_s, x, c->bank[is].s1[ch][p], B1);
-            if (two && p < c->bank[was].n1) add_product(g_s_old, x, c->bank[was].s1[ch][p], B1);
+            const half *x = c->x1[ch][(k - p) % P1];
+            if (is != NOBODY && p < c->bank[is].n1) add_product(g_s, x, c->bank[is].s1[ch][p], B1, c->bank[is].m1[ch][p]);
+            if (two && p < c->bank[was].n1) add_product(g_s_old, x, c->bank[was].s1[ch][p], B1, c->bank[was].m1[ch][p]);
         }
         deliver(g_s, two ? g_s_old : 0, &c->o1[ch][slot * B1], B1);
     }
@@ -458,12 +508,18 @@ static int small_block(conv_t *c) {
     ST(c->done1, k + 1u);
     return 1;
 }
-static int big_block(conv_t *c) { /* in pieces: a small one may be due any time */
+/* In pieces: a small one may be due any time. And one piece for every 24 samples: that is done after 60 of the 85 ms
+ * there are. All at once it would push the amps' captures out of the cache the cores share, and they would be late. */
+static int big_block(conv_t *c) {
+    const uint64_t at = LD(c->at);
+    if (c->job && c->job_steps > (at - c->job_at) / 24u) return 0;
+    c->job_steps++;
     if (!c->job) {
-        const uint64_t at = LD(c->at);
+        c->job_steps = 0u;
         if (at < (c->next2 + 1u) * B2) return 0;
         if (at > (c->next2 + 2u) * B2 + B2 / 2u) c->next2 = c->gap2 = at / B2 - 1u;
         c->job_k = c->next2++;
+        c->job_at = at;
         c->job_ep = LD(c->epoch);
         c->job_from = LD(c->from);
         c->job_first = c->job_from / B2 > c->gap2 ? c->job_from / B2 : c->gap2;
@@ -480,7 +536,8 @@ static int big_block(conv_t *c) { /* in pieces: a small one may be due any time 
     if (c->job <= 2u) {
         const unsigned ch = c->job - 1u;
         window(c, ch, k, B2, c->job_from);
-        real_fft(g_x, c->x2[ch][k % P2], g_t, B2);
+        real_fft(g_x, g_f, g_t, B2);
+        to_half(g_f, c->x2[ch][k % P2], 2u * B2);
         c->job++;
         return 1;
     }
@@ -489,9 +546,9 @@ static int big_block(conv_t *c) { /* in pieces: a small one may be due any time 
         const uint32_t n = c->job_new == NOBODY ? 0u : c->bank[c->job_new].n2, m = two ? c->bank[c->job_old].n2 : 0u;
         if ((p >= n && p >= m) || p > k || k - p < c->job_first) { c->job = 4u; return 1; }
         for (unsigned ch = 0; ch < 2u; ch++) {
-            const float *x = c->x2[ch][(k - p) % P2];
-            if (p < n) add_product(c->sum[1][ch], x, c->bank[c->job_new].s2[ch][p], B2);
-            if (p < m) add_product(c->sum[0][ch], x, c->bank[c->job_old].s2[ch][p], B2);
+            const half *x = c->x2[ch][(k - p) % P2];
+            if (p < n) add_product(c->sum[1][ch], x, c->bank[c->job_new].s2[ch][p], B2, c->bank[c->job_new].m2[ch][p]);
+            if (p < m) add_product(c->sum[0][ch], x, c->bank[c->job_old].s2[ch][p], B2, c->bank[c->job_old].m2[ch][p]);
         }
         return 1;
     }

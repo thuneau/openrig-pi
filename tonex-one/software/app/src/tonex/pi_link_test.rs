@@ -782,6 +782,33 @@ fn a_reverb_file_is_kept() {
     assert!(run(&mut m, 5.0, |m| ir_reverb(0, m.v16_extras.fx_ext_p[FX_REVERB]) == Some(2)));
 }
 
+/// The connection breaks while a file is on its way: it is sent again by itself.
+#[test]
+#[ignore = "needs a running pi_host"]
+fn a_reverb_survives_a_broken_connection() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let dir = std::env::var("OPENRIG_PI_IRS").unwrap();
+    let wav = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).max_by_key(|p| p.metadata().unwrap().len()).unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    m.apply(super::pi_reverbs::ir_reverb_intent(FX_REVERB, 0, 64));
+    run(&mut m, 1.0, |_| false);
+    m.apply(TonexIntent::LoadReverbFile { block: FX_REVERB, path: wav });
+    for _ in 0..2 {
+        assert!(run(&mut m, 10.0, |m| m.is_connected() && m.pi_reverbs.progress().is_some_and(|p| p.0 > 0.2)));
+        drop(std::net::TcpStream::connect(&addr).unwrap()); // another app takes the Pi, and goes
+        assert!(run(&mut m, 10.0, |m| m.pi_reverbs.progress().is_some_and(|p| p.0 == 0.0)), "{:?}", m.error);
+    }
+    assert!(run(&mut m, 60.0, |m| m.pi_reverbs.progress().is_none()));
+    assert!(m.pi_reverbs.failed.is_none(), "{:?}", m.pi_reverbs.failed);
+    assert!(run(&mut m, 5.0, |m| m.ir_reverb(FX_REVERB) == Some(1) && m.pi_reverbs.list.len() == 1), "{:?} {:?}", m.ir_reverb(FX_REVERB), m.pi_reverbs.list);
+}
+
 /// Reverb files loaded and removed again and again, with other work going on.
 #[test]
 #[ignore = "needs a running pi_host"]

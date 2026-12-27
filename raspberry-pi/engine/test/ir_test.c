@@ -102,7 +102,7 @@ int main(void) {
             err += (s - y[c * L + i]) * (s - y[c * L + i]); all += s * s;
         }
         printf("%s: error %.1f dB, late %u\n", threaded ? "own thread" : "one thread", 10 * log10(err / all), pi_ir_late() - late);
-        if (pi_ir_late() == late) CHECK(10 * log10(err / all) < -90);
+        if (pi_ir_late() == late) CHECK(10 * log10(err / all) < -65); /* the spectra are 16-bit floats */
         /* a reset forgets everything at once */
         pi_ir_reset(0);
         silence(1, 3, 1.0f);

@@ -3559,6 +3559,8 @@ struct AsyncMidiOut {
     /// spinner while it's above zero.
     queued: Arc<std::sync::atomic::AtomicUsize>,
     epoch: Instant,
+    /// How long one message may take before the link counts as broken, in ms. WiFi has pauses a cable doesn't.
+    patience: u64,
     next_token: u8,
     /// Signalled when the connection is dropped, so a barrier wait never holds the port open.
     echo: Arc<BarrierSignal>,
@@ -3654,7 +3656,7 @@ impl AsyncMidiOut {
             }
         });
 
-        Self { tx, dead, in_flight_ms, queued, epoch, next_token: BARRIER_TOKEN_FIRST, echo, closed }
+        Self { tx, dead, in_flight_ms, queued, epoch, patience: 1500, next_token: BARRIER_TOKEN_FIRST, echo, closed }
     }
 
     fn is_stalled(&self) -> bool {
@@ -3664,7 +3666,7 @@ impl AsyncMidiOut {
         let started = self.in_flight_ms.load(Ordering::Relaxed);
         if started != 0 {
             let now = self.epoch.elapsed().as_millis() as u64;
-            if now.saturating_sub(started) > 1500 {
+            if now.saturating_sub(started) > self.patience {
                 self.dead.store(true, Ordering::Relaxed);
                 return true;
             }
@@ -3964,6 +3966,9 @@ impl TonexMidi {
         let is_pi = port_name == Board::Pi.usb_name();
         let mut dev =
             TonexMidi { port_name, input, output, events, fw: PedalFw::CURRENT, redeclare_tx, is_ble, is_pi, pi_flags: 0, full_sent: Default::default() };
+        if is_pi {
+            dev.output.patience = 7000;
+        }
         for m in &opening {
             let _ = dev.output.send(m);
         }

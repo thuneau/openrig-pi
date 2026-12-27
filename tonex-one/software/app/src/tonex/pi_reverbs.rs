@@ -11,6 +11,10 @@ pub struct PiReverbs {
     coming: Vec<PiIrInfo>,
     last_dir: Option<String>,
     sending: Option<Sending>,
+    /// A file that has just arrived has to play: slot, block, number, what the block had before, until when.
+    settle: Option<(u8, usize, u8, u8, Instant)>,
+    /// Why the last file isn't there, until the next one.
+    pub failed: Option<String>,
 }
 struct Sending {
     ir: PiIr,
@@ -20,9 +24,13 @@ struct Sending {
     piece: usize,
     sent: Instant,
     number: u8,
+    /// How often it was sent again from the start.
+    again: u8,
     /// Where it was loaded: preset and block.
     slot: u8,
     block: usize,
+    /// The block's knobs then: a new connection forgets what isn't saved.
+    knobs: ([u8; 4], [u8; 4]),
     /// Everything has arrived; the Pi checks and stores it.
     since: Option<Instant>,
 }
@@ -71,6 +79,7 @@ impl TonexManager {
     }
 
     pub(super) fn load_reverb_file(&mut self, block: usize, path: &Path) {
+        self.pi_reverbs.failed = None;
         self.pi_reverbs.last_dir = path.parent().and_then(|p| p.to_str()).map(str::to_string);
         if self.pi_reverbs.sending.is_some() {
             self.error = Some("One reverb is on its way to the Pi already: wait for it".into());
@@ -94,7 +103,7 @@ impl TonexManager {
             self.error = Some(format!("The Pi has {} reverb files, which is all it can keep: remove one first", pi_ir::COUNT));
             return;
         };
-        self.pi_reverbs.sending = Some(Sending { ir, at: 0, piece: 8, sent: Instant::now(), number, slot: self.active_slot, block, since: None });
+        self.pi_reverbs.sending = Some(Sending { ir, at: 0, piece: 8, sent: Instant::now(), again: 0, number, slot: self.active_slot, block, knobs: (self.fx[block].p, self.v16_extras.fx_ext_p[block]), since: None });
     }
 
     pub(super) fn remove_reverb_file(&mut self, number: u8) {
@@ -103,14 +112,28 @@ impl TonexManager {
         }
     }
 
+    /// An answer still under way from the Pi can bring the old number back: then the new one is set again.
+    fn settle_reverb(&mut self) {
+        let Some((slot, block, number, before, until)) = self.pi_reverbs.settle else { return };
+        if slot != self.active_slot || Instant::now() > until {
+            self.pi_reverbs.settle = None;
+        } else if self.ir_reverb(block) == Some(before) {
+            let [cut, delay, kind, _] = self.v16_extras.fx_ext_p[block];
+            self.apply(TonexIntent::SetV16FxExtP { block, params: [cut, delay, kind, number] });
+        }
+    }
+
     /// Each frame: the next piece, once the last one has arrived.
     pub(super) fn pump_reverb_upload(&mut self) {
+        self.settle_reverb();
         let Some(s) = self.pi_reverbs.sending.as_mut() else { return };
         self.ctx.request_repaint_after(Duration::from_millis(5));
         let Some(dev) = self.device.as_mut() else { return };
-        if s.since.is_some_and(|t| t.elapsed() > Duration::from_secs(30)) {
-            self.error = Some(format!("The Pi didn't answer: \"{}\" may not be stored", s.ir.name));
-            self.pi_reverbs.sending = None;
+        if !dev.has_pi_irs() {
+            return; // just connected again
+        }
+        if s.since.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) {
+            self.send_reverb_again("the Pi didn't answer");
         } else if s.since.is_none() && !dev.is_sending() {
             if s.at == s.ir.bytes.len() {
                 s.since = Some(Instant::now()); // the last piece has arrived
@@ -126,12 +149,26 @@ impl TonexManager {
             s.sent = Instant::now();
             match dev.send_pi_ir(s.number, &s.ir, s.at, s.piece) {
                 Ok(at) => s.at = at,
-                Err(e) => {
-                    self.error = Some(e.to_string());
-                    self.pi_reverbs.sending = None;
-                }
+                Err(_) => {} // the connection is gone: `forget_reverbs`
             }
         }
+    }
+
+    /// Something went wrong on the way: from the start, three times.
+    fn send_reverb_again(&mut self, why: &str) {
+        let Some(s) = self.pi_reverbs.sending.as_mut() else { return };
+        if s.again < 3 {
+            s.again += 1;
+            (s.at, s.piece, s.since, s.sent) = (0, 4, None, Instant::now());
+        } else {
+            let text = format!("\"{}\" is not on the Pi: {why}. Load it again", s.ir.name);
+            self.pi_reverbs.sending = None;
+            self.reverb_failed(text);
+        }
+    }
+    fn reverb_failed(&mut self, text: String) {
+        self.pi_reverbs.failed = Some(text.clone());
+        self.error = Some(text);
     }
 
     pub(super) fn reverb_event(&mut self, ev: TonexEvent) {
@@ -144,21 +181,28 @@ impl TonexManager {
                 self.pi_reverbs.coming.push(info);
             }
             TonexEvent::PiIr(None) => self.pi_reverbs.list = std::mem::take(&mut self.pi_reverbs.coming),
+            TonexEvent::PiIrStored { number, result: 3 } if self.pi_reverbs.sending.as_ref().is_some_and(|s| s.number == number) => {
+                self.send_reverb_again("it didn't arrive in one piece");
+            }
             TonexEvent::PiIrStored { number, result } => {
                 let sent = self.pi_reverbs.sending.take_if(|s| s.number == number && s.at == s.ir.bytes.len());
                 match (result, sent) {
                     (0 | 2, Some(s)) => {
                         let keeps = if result == 2 { ". The Pi has no card to keep it on: it is gone after switching off" } else { "" };
                         self.status = Some(format!("Reverb \"{}\" is on the Pi{keeps}", s.ir.name));
-                        if s.slot == self.active_slot && self.ir_reverb(s.block).is_some_and(|n| n != number) {
-                            let [cut, delay, kind, _] = self.v16_extras.fx_ext_p[s.block];
-                            self.apply(TonexIntent::SetV16FxExtP { block: s.block, params: [cut, delay, kind, number] });
+                        if s.again > 0 && s.slot == self.active_slot && self.ir_reverb(s.block).is_none() {
+                            let (params, [cut, delay, kind, _]) = s.knobs;
+                            let model = pod_midi::tonex::fx_encode_model(s.block, FX_REVERB, 0);
+                            self.apply(TonexIntent::PlayPiType { block: s.block, model, params, extra: [cut, delay, kind, number] });
+                        }
+                        if let Some(before) = self.ir_reverb(s.block).filter(|n| s.slot == self.active_slot && *n != number) {
+                            self.pi_reverbs.settle = Some((s.slot, s.block, number, before, Instant::now() + Duration::from_secs(2)));
+                            self.settle_reverb();
                         }
                     }
                     (0 | 2, None) => self.status = Some("The reverb file is off the Pi".into()),
-                    (1, _) => self.error = Some("The Pi couldn't store the reverb: there is no room on its card or in its memory".into()),
-                    (3, _) => self.error = Some("The reverb didn't arrive in one piece: load it again".into()),
-                    _ => self.error = Some("The Pi is busy with another reverb file: try again in a moment".into()),
+                    (1, _) => self.reverb_failed("The Pi couldn't store the reverb: there is no room on its card or in its memory".into()),
+                    _ => self.reverb_failed("The Pi is busy with another reverb file: try again in a moment".into()),
                 }
             }
             _ => {}
@@ -167,9 +211,7 @@ impl TonexManager {
 
     /// The connection is gone, and with it what was on its way.
     pub(super) fn forget_reverbs(&mut self) {
-        if self.pi_reverbs.sending.take().is_some() {
-            self.error = Some("The connection broke while the reverb was on its way: load it again".into());
-        }
+        self.send_reverb_again("the connection broke");
         self.pi_reverbs.list.clear();
         self.pi_reverbs.coming.clear();
     }
