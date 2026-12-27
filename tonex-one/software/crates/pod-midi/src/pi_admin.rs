@@ -37,6 +37,8 @@ pub struct PiStatus {
     /// The slowest audio block and the longest job between two, in us.
     pub max: u32,
     pub between: u32,
+    /// Why it refused the last effect.
+    pub fxwhy: String,
     pub late: u32,
     pub underruns: u32,
     pub dropped: u32,
@@ -201,7 +203,13 @@ pub fn set_cores(host: &str, key: &OwnerKey, cores: u8) -> Res<()> {
 pub fn install_effect(host: &str, key: &OwnerKey, number: u8, file: &[u8], progress: &dyn Fn(f32)) -> Res<()> {
     let mut d = vec![number];
     d.extend_from_slice(file);
-    command(host, key, EFFECT, &d, Duration::from_secs(20), progress).map_err(|e| plain(e, "this effect"))
+    let send = || command(host, key, EFFECT, &d, Duration::from_secs(20), progress);
+    // The same file twice does no harm, so a pause in the network gets a second chance.
+    let r = send().or_else(|e| if e == "REFUSED" { Err(e) } else { std::thread::sleep(Duration::from_secs(1)); send() });
+    r.map_err(|e| {
+        let why = status(host).map(|s| s.fxwhy).unwrap_or_default();
+        if e == "REFUSED" && !why.is_empty() { format!("The Pi refused this effect: {why}") } else { plain(e, "this effect") }
+    })
 }
 /// Lets an effect play again that was stopped.
 pub fn retry_effect(host: &str, key: &OwnerKey, number: u8) -> Res<()> {
@@ -230,7 +238,20 @@ fn post(host: &str, sig: &[u8], message: &[u8], wait: Duration, progress: &dyn F
     http(host, "/rig", Some((&format!("multipart/form-data; boundary={mark}"), &b)), wait, progress).map(|_| ())
 }
 
+/// One command at a time: the Pi has one challenge, and another command in between makes it a new one.
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn command(host: &str, key: &OwnerKey, op: u8, data: &[u8], wait: Duration, progress: &dyn Fn(f32)) -> Res<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let r = command_once(host, key, op, data, wait, progress);
+    // Another app may have come in between.
+    if r.as_ref().is_err_and(|e| e == "REFUSED") && data.len() < 300_000 {
+        std::thread::sleep(Duration::from_millis(300));
+        return command_once(host, key, op, data, wait, progress);
+    }
+    r
+}
+fn command_once(host: &str, key: &OwnerKey, op: u8, data: &[u8], wait: Duration, progress: &dyn Fn(f32)) -> Res<()> {
     let mut m = nonce(host)?.to_vec();
     m.push(op);
     m.extend_from_slice(data);

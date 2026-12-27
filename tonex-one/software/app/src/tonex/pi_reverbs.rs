@@ -181,7 +181,7 @@ impl TonexManager {
                 self.pi_reverbs.coming.push(info);
             }
             TonexEvent::PiIr(None) => self.pi_reverbs.list = std::mem::take(&mut self.pi_reverbs.coming),
-            TonexEvent::PiIrStored { number, result: 3 } if self.pi_reverbs.sending.as_ref().is_some_and(|s| s.number == number) => {
+            TonexEvent::PiIrStored { number, result: r @ (1 | 3) } if self.pi_reverbs.sending.as_ref().is_some_and(|s| s.number == number && (r == 3 || s.again == 0)) => {
                 self.send_reverb_again("it didn't arrive in one piece");
             }
             TonexEvent::PiIrStored { number, result } => {

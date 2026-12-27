@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.22.0"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.22.1"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -447,6 +447,8 @@ TShutdownMode CKernel::Run ()
 	m_Logger.Write(FromKernel,LogNotice,"CPU %u MHz",speed->GetClockRate()/1000000);
 	TPropertyTagSerial serial={};
 	CBcmPropertyTags tags;
+	TPropertyTagSimple revision={};
+	const unsigned board=tags.GetTag(PROPTAG_GET_BOARD_REVISION,&revision,sizeof revision)?revision.nValue:0;
 	if(tags.GetTag(PROPTAG_GET_BOARD_SERIAL,&serial,sizeof serial)) pi_set_serial(serial.Serial[1],serial.Serial[0]);
 	auto raw=reinterpret_cast<uintptr>(new u8[PI_POOL_BYTES+64]);
 	auto engine=new Engine(reinterpret_cast<void *>((raw+63)&~uintptr(63)));
@@ -531,11 +533,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u,\"calmmax\":%u,\"calmlate\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u,\"calmmax\":%u,\"calmlate\":%u,\"prepared\":%u,\"board\":\"%x\",\"fxwhy\":\"%s\"}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()),Load(audio.calmWorst),Load(audio.calmLate));
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()),Load(audio.calmWorst),Load(audio.calmLate),Effects::prepared,board,Effects::why);
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;
