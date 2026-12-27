@@ -299,13 +299,16 @@ static inline uint8_t fx_sub_model(uint8_t raw_model) {
 /* What a block really plays on the Pi, beyond its type: its own modulation effects (fx_sweep.h) by number, the NAM
  * pedal, or 0. A change of this is a change of type. */
 #define FX_KIND_PED 0x80u
+#define FX_EXT_LOADED 20u /* Stereo Chorus with this + n as its third extra setting: loaded effect n (pi_fx.h), up to 100 */
 static inline int fx_is_ped(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
     return ext[2] == FX_EXT_PED && fx_sub_model(raw_model) == 0u && fx_effective_cat(blk, raw_model) == FXCAT_DRIVE;
 }
 static inline uint8_t fx_kind(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
     static const uint8_t sweep_type[4] = { 1u, 0u, 3u, 2u }; /* Tri-Chorus, Stereo Chorus, Jet, Classic Flanger */
     if (fx_is_ped(blk, raw_model, ext)) return FX_KIND_PED;
-    if (fx_effective_cat(blk, raw_model) != FXCAT_MOD || ext[2] < 1u || ext[2] > 4u) return 0u;
+    if (fx_effective_cat(blk, raw_model) != FXCAT_MOD) return 0u;
+    if (ext[2] > FX_EXT_LOADED && ext[2] < 0x80u) return fx_sub_model(raw_model) == 0u ? ext[2] : 0u;
+    if (ext[2] < 1u || ext[2] > 4u) return 0u;
     return sweep_type[ext[2] - 1u] == fx_sub_model(raw_model) ? ext[2] : 0u;
 }
 #endif

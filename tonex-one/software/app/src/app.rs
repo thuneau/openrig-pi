@@ -682,6 +682,7 @@ impl RigModule for TonexOneRig {
         views::tonex::show_limit_popup(ctx, &mut self.tonex);
         views::tonex::show_delay_cap_popup(ctx, &self.tonex, &mut out);
         views::tonex::show_ir_prompt(ctx, &self.tonex, &mut out);
+        views::tonex::show_effect_prompt(ctx, &self.tonex, &mut out);
         views::midi_menu::memory_full_prompt(ctx, &mut self.ui.midi_full_prompt, router, &mut out);
         views::midi_menu::shared_prompt(ctx, router, &mut out);
         views::midi_menu::manual_dialog(ctx, &mut self.ui.manual_midi, router, &mut out);

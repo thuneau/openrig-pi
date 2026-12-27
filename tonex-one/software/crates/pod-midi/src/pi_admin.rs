@@ -18,6 +18,8 @@ const PAIR: u8 = 20;
 const HELLO: u8 = 21;
 const AUDIO: u8 = 22;
 const CORES: u8 = 23;
+const EFFECT: u8 = 24;
+const EFFECT_OFF: u8 = 25;
 /// In every Pi 4 image.
 const IMAGE_MARK: &[u8] = b"OpenRigPi4:image:v1";
 /// What the Pi takes in one upload.
@@ -193,6 +195,20 @@ pub fn set_audio(host: &str, key: &OwnerKey, id: &str, input: u32, pairs: u32, r
 /// One or two cores for the captures. Also starts the Pi's numbers again.
 pub fn set_cores(host: &str, key: &OwnerKey, cores: u8) -> Res<()> {
     command(host, key, CORES, &[cores], QUICK, &|_| {}).map_err(|e| plain(e, "this number of cores"))
+}
+
+/// Installs an effect as `number`. It is real code, so the Pi takes it only from a paired app.
+pub fn install_effect(host: &str, key: &OwnerKey, number: u8, file: &[u8], progress: &dyn Fn(f32)) -> Res<()> {
+    let mut d = vec![number];
+    d.extend_from_slice(file);
+    command(host, key, EFFECT, &d, Duration::from_secs(20), progress).map_err(|e| plain(e, "this effect"))
+}
+/// Lets an effect play again that was stopped.
+pub fn retry_effect(host: &str, key: &OwnerKey, number: u8) -> Res<()> {
+    command(host, key, EFFECT, &[number], QUICK, &|_| {}).map_err(|e| plain(e, "to try this effect again"))
+}
+pub fn remove_effect(host: &str, key: &OwnerKey, number: u8) -> Res<()> {
+    command(host, key, EFFECT_OFF, &[number], QUICK, &|_| {}).map_err(|e| plain(e, "to remove this effect"))
 }
 
 /// What the interface says about itself, for finding out why one doesn't work.

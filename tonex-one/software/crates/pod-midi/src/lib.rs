@@ -6,6 +6,7 @@
 pub mod map;
 pub mod net;
 pub mod pi_admin;
+pub mod pi_fx;
 pub mod pi_ir;
 pub mod quick_setup;
 pub mod resample;

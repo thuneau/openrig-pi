@@ -6,6 +6,7 @@
 #include "pi_store.h"
 #include "pi_riff.h"
 #include "pi_ir.h"
+#include "pi_fx.h"
 #include "pi_engine.h"
 #include <string.h>
 /* Reads the pedal's boot flash at its fixed address. Must stay unused: see pi_main_init. */
@@ -214,6 +215,10 @@ static int controller_step(void) {
  *   5D 0E                                   which files are there? -> one 5D 0E <number> <tenths of a second 2x7>
  *                                           <channels> <name> each, then 5D 0E 0. Also sent when that changes.
  *   5D 0F <number>                          remove that file -> 5D 0D as above, 0 = removed
+ *   5D 10                                   which effects are loaded? -> for each 5D 10 <number> <state> <knobs>
+ *                                           <name 01 author 01 about>, one 5D 11 <number> <knob> <lo, hi, normal:
+ *                                           5x7 bits each> <even> <name 01 unit 01 choices> per knob, then 5D 10 0.
+ *                                           Also sent when that changes. Installing: remote.h
  *   5D 07 ...                               the riff recorder (pi_riff.c)
  * An A2-Full capture is stored first, then loaded like any other: the app sends its handle
  * (pi_nam_full.h) through the ordinary upload. */
@@ -274,10 +279,56 @@ static int ir_step(void) { /* 1 = did something */
     usb_midi_send_sysex(m, n);
     return 1;
 }
+static int g_fx_list, g_fx_knob;         /* the next effect to tell the app about, 0 = none, and its next knob */
+static uint32_t g_fx_told = ~0u;
+static int put_text(uint8_t *m, int n, const char *s, int most) {
+    for (int i = 0; s && i < most && s[i]; i++) m[n++] = (uint8_t)s[i] >= 32u && (uint8_t)s[i] < 127u ? (uint8_t)s[i] : (uint8_t)'?';
+    return n;
+}
+static int put_float(uint8_t *m, int n, float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    for (int i = 0; i < 5; i++) m[n++] = (uint8_t)(u >> (7 * i)) & 0x7Fu;
+    return n;
+}
+static int fx_step(void) { /* 1 = did something */
+    if (!g_stats.configured || g_proto.role != PROTO_ROLE_EDITOR) return 0;
+    if (g_fx_told != pi_fx_serial()) { g_fx_told = pi_fx_serial(); g_fx_list = 1; g_fx_knob = 0; }
+    if (!g_fx_list || pi_link_tx_used() > 2048u) return 0;
+    uint8_t m[240] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, 16u, 0u };
+    int n = 7;
+    const rig_fx_t *f = 0;
+    while (g_fx_list <= PI_FX_COUNT && !(f = pi_fx_get(g_fx_list))) { g_fx_list++; g_fx_knob = 0; }
+    if (!f) g_fx_list = 0;
+    else if (!g_fx_knob) {
+        m[6] = (uint8_t)g_fx_list;
+        m[n++] = (uint8_t)pi_fx_state(g_fx_list);
+        m[n++] = (uint8_t)f->knobs;
+        n = put_text(m, n, f->name, 23); m[n++] = 1u;
+        n = put_text(m, n, f->author, 31); m[n++] = 1u;
+        n = put_text(m, n, f->about, 119);
+        g_fx_knob = 1;
+    } else {
+        const rig_fx_knob_t *q = &f->knob[g_fx_knob - 1];
+        m[5] = 17u;
+        m[6] = (uint8_t)g_fx_list;
+        m[n++] = (uint8_t)(g_fx_knob - 1);
+        n = put_float(m, n, q->lo); n = put_float(m, n, q->hi); n = put_float(m, n, q->normal);
+        m[n++] = q->even ? 1u : 0u;
+        n = put_text(m, n, q->name, 15); m[n++] = 1u;
+        n = put_text(m, n, q->unit, 7); m[n++] = 1u;
+        n = put_text(m, n, q->choices, 79);
+        g_fx_knob++;
+    }
+    if (f && g_fx_knob > (int)f->knobs) { g_fx_list++; g_fx_knob = 0; }
+    m[n++] = 0xF7;
+    usb_midi_send_sysex(m, n);
+    return 1;
+}
 static void pi_command(const uint8_t *p, int n) {
     if (n < 1) return;
     if (p[0] == 0u) {
-        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x3Fu /* plays A2-Full, records riffs, has the NAM pedal, the output level, modulation of its own and reverbs from files */ };
+        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x7Fu /* plays A2-Full, records riffs, has the NAM pedal, the output level, modulation of its own, reverbs from files and loaded effects */ };
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);
@@ -298,6 +349,9 @@ static void pi_command(const uint8_t *p, int n) {
         if (!pi_ir_store(p[1], bytes, unpack_u32_5(p + 6))) ir_reply(p[1], 3);
     } else if (p[0] == 14u) {
         g_ir_list = 1;
+    } else if (p[0] == 16u) {
+        g_fx_list = 1;
+        g_fx_knob = 0;
     } else if (p[0] == 15u && n >= 2) {
         if (!pi_ir_drop(p[1])) ir_reply(p[1], 4);
     } else if ((p[0] == 1u && n >= 5) || (p[0] == 12u && n >= 6)) {
@@ -353,12 +407,14 @@ int pi_main_poll(void) {
         g_ctl_learn = 0u;
         g_ir_told = ~0u;
         g_ir_list = 0;
+        g_fx_told = ~0u;
+        g_fx_list = 0;
         pi_riff_session();
         ST(g_tx_session, s);
     }
     if (g_stats.configured && !open) pi_riff_session();
     g_stats.configured = open;
-    if (controller_step() || ir_step()) return 1;
+    if (controller_step() || ir_step() || fx_step()) return 1;
     uint32_t r = g_rx_r, w = LD(g_rx_w), start = r;
     while (r != w) {
         uint8_t b = g_rx[r++ % RX_SIZE];

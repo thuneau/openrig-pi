@@ -36,6 +36,7 @@ mod type_mem;
 #[cfg(test)]
 mod pi_link_test;
 pub mod hw_check;
+pub mod pi_effects;
 pub mod pi_reverbs;
 pub mod block_settings;
 pub use block_settings::BlockExtras;
@@ -1938,6 +1939,13 @@ pub enum TonexIntent {
     PickReverbFile { block: usize },
     LoadReverbFile { block: usize, path: PathBuf },
     RemoveReverbFile(u8),
+    /// The Pi's loaded effects: read a file for `block` (asking for it first), install it or not once the user has
+    /// answered, take one out, let a stopped one play again.
+    PickEffectFile { block: usize },
+    ReadEffectFile { block: usize, path: PathBuf },
+    InstallEffect(bool),
+    RemoveEffect(u8),
+    RetryEffect(u8),
     /// The Pi's output level, half dB below full scale.
     SetPiOut(u8),
     PickIrFile { slot: u8, cab_unit: u8 },
@@ -2864,6 +2872,7 @@ pub struct TonexManager {
     /// The MIDI controllers on the Pi's USB ports ("" = none), and what they sent since last taken.
     pi_controller: String,
     pub pi_reverbs: pi_reverbs::PiReverbs,
+    pub pi_effects: pi_effects::PiEffects,
     pi_controller_sent: Vec<pod_midi::Message>,
     /// The Pi was told that a control is being learned, and when.
     pi_learning: Option<Instant>,
@@ -3293,6 +3302,7 @@ impl TonexManager {
             ir_prompt: None,
             pi_controller: String::new(),
             pi_reverbs: Default::default(),
+            pi_effects: Default::default(),
             pi_controller_sent: Vec::new(),
             pi_learning: None,
             live_cab_ir: [None, None],
@@ -5927,6 +5937,7 @@ impl TonexManager {
         }
         self.pump_spectrum(Instant::now());
         self.pump_reverb_upload();
+        self.pump_effects();
         self.poll_type_switch(Instant::now());
         if self.pi_type_wait.is_some() && !self.type_switch_pending() {
             if let Some(TonexIntent::PlayPiType { block, model, params, extra }) = self.pi_type_wait.take() {
@@ -5946,6 +5957,9 @@ impl TonexManager {
                 }
                 if self.pi_reverbs.list.is_empty() {
                     let _ = dev.request_pi_irs(); // the same
+                }
+                if self.pi_effects.list.is_empty() {
+                    let _ = dev.request_pi_effects();
                 }
             }
         }
@@ -5993,6 +6007,7 @@ impl TonexManager {
                 }
                 TonexEvent::PiFullStored(_) => {}
                 TonexEvent::PiOut(level) => self.pi_out = Some(level),
+                ev @ (TonexEvent::PiFx(_) | TonexEvent::PiFxKnob { .. }) => self.effect_event(ev),
                 ev @ (TonexEvent::PiIr(_) | TonexEvent::PiIrStored { .. }) => self.reverb_event(ev),
                 TonexEvent::PiPedal { slot, name } => {
                     if slot == self.active_slot {
@@ -10087,6 +10102,11 @@ impl TonexManager {
             TonexIntent::PickReverbFile { block } => self.pick_reverb_file(block),
             TonexIntent::LoadReverbFile { block, path } => self.load_reverb_file(block, &path),
             TonexIntent::RemoveReverbFile(number) => self.remove_reverb_file(number),
+            TonexIntent::PickEffectFile { block } => self.pick_effect_file(block),
+            TonexIntent::ReadEffectFile { block, path } => self.read_effect_file(block, &path),
+            TonexIntent::InstallEffect(yes) => self.install_effect(yes),
+            TonexIntent::RemoveEffect(number) => self.remove_effect(number),
+            TonexIntent::RetryEffect(number) => self.retry_effect(number),
             TonexIntent::SetPiOut(level) => {
                 let level = if level > 120 { tonex::PI_OUT_OFF } else { level };
                 self.pi_out = Some(level);
@@ -13178,6 +13198,7 @@ impl TonexManager {
         self.pi_type_wait = None;
         self.pi_out = None;
         self.forget_reverbs();
+        self.forget_effects();
         self.spectrum_asked = None;
         self.spectrum_of = None;
         self.clear_fw_status();

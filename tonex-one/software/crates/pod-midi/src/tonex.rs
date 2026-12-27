@@ -3105,6 +3105,9 @@ pub enum TonexEvent {
     PiPedal { slot: u8, name: Option<String> },
     /// One of the Pi's reverb files. `None` ends the list: what wasn't in it isn't there.
     PiIr(Option<crate::pi_ir::PiIrInfo>),
+    /// One of the Pi's loaded effects, before its knobs. `None` ends the list.
+    PiFx(Option<crate::pi_fx::PiFx>),
+    PiFxKnob { number: u8, index: usize, knob: crate::pi_fx::Knob },
     /// The Pi stored or removed a file: 0 done, 1 no room, 2 it has no card to keep it, 3 damaged, 4 busy.
     PiIrStored { number: u8, result: u8 },
     /// The Pi's output level, half dB below full scale ([`PI_OUT_OFF`]: silent).
@@ -4042,6 +4045,19 @@ impl TonexMidi {
         }
         self.output.barrier()?;
         Ok(to)
+    }
+
+    /// A Pi from v0.22 on: loaded effects ([`crate::pi_fx`]).
+    pub fn has_pi_effects(&self) -> bool {
+        self.is_pi && self.pi_flags & 0x40 != 0
+    }
+
+    /// Asks which effects are loaded ([`TonexEvent::PiFx`]).
+    pub fn request_pi_effects(&mut self) -> Result<()> {
+        if !self.has_pi_effects() {
+            return Ok(());
+        }
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 16, 0xF7])
     }
 
     /// Asks for the list of the Pi's reverb files ([`TonexEvent::PiIr`]).
@@ -6183,6 +6199,11 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                 return Some(TonexEvent::PiPedal { slot: bytes[6] | (bytes[7] << 7), name: (bytes[8] != 0).then_some(name) });
             }
             0x5D if bytes.len() == 9 && bytes[5] == 13 => return Some(TonexEvent::PiIrStored { number: bytes[6], result: bytes[7] }),
+            0x5D if bytes.len() == 8 && bytes[5] == 16 => return Some(TonexEvent::PiFx(None)),
+            0x5D if bytes.len() > 11 && bytes[5] == 16 => return crate::pi_fx::parse_effect(&bytes[6..bytes.len() - 1]).map(|f| TonexEvent::PiFx(Some(f))),
+            0x5D if bytes.len() > 24 && bytes[5] == 17 => {
+                return crate::pi_fx::parse_knob(&bytes[6..bytes.len() - 1]).map(|(number, index, knob)| TonexEvent::PiFxKnob { number, index, knob });
+            }
             0x5D if bytes.len() == 8 && bytes[5] == 14 => return Some(TonexEvent::PiIr(None)),
             0x5D if bytes.len() > 11 && bytes[5] == 14 => {
                 return Some(TonexEvent::PiIr(Some(crate::pi_ir::PiIrInfo {

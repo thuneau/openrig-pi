@@ -127,6 +127,7 @@ static bool Keep()
 }
 #include "evo.h"
 namespace Interface {static bool Command(const u8 *data,unsigned size);}
+namespace Effects {static bool Command(const u8 *data,unsigned size,bool remove);}
 namespace Remote {
 // Who may command this Pi: the key it was built with, if any, and up to four paired apps, whose
 // public keys are in owners.key on the card. An app pairs by naming the code on the Pi's screen.
@@ -196,6 +197,18 @@ static bool FromOwner(const u8 *packet,unsigned size)
 	for(unsigned i=0;i<ownerCount;i++) if(crypto_ed25519_check(packet,owners[i],packet+64,size-64)==0) return true;
 	return false;
 }
+// Start again as now: a trial stays a trial.
+static bool Again()
+{
+	if(trial){
+		// SET_REBOOT_FLAGS, bit 0 = one-shot tryboot. A set can return zero bytes.
+		TPropertyTagSimple flags={{0x38064,4,4},1};
+		CBcmPropertyTags tags;
+		if(!tags.GetTags(&flags,sizeof flags) || !(flags.Tag.nValueLength & VALUE_LENGTH_RESPONSE)) return false;
+	}
+	restart=12;
+	return true;
+}
 static bool Apply(const u8 *packet,unsigned size,CString &reply)
 {
 	if(busy || restart || size<97 || size>limit+97 || memcmp(packet+64,challenge,32)) return false;
@@ -225,6 +238,12 @@ static bool Apply(const u8 *packet,unsigned size,CString &reply)
 	if(op==22){ // guitar input and outputs of the USB interface
 		busy=true;
 		bool ok=Interface::Command(packet+97,size-97);
+		busy=false;
+		return ok;
+	}
+	if(op==24 || op==25){ // a loaded effect: real code, so only from here (effects.h)
+		busy=true;
+		bool ok=Effects::Command(packet+97,size-97,op==25);
 		busy=false;
 		return ok;
 	}

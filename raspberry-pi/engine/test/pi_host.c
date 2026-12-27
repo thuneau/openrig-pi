@@ -17,6 +17,7 @@
 #include "pi_link.h"
 #include "pi_store.h"
 #include "pi_ir.h"
+#include "pi_fx.h"
 #include <sys/stat.h>
 
 #ifndef PI_HOST_SLOW
@@ -62,6 +63,8 @@ static int irfinish(int n) { char p[500]; fclose(g_new); strcpy(p, irn(0)); retu
 static int irremove(int n) { return unlink(irn(n)) == 0; }
 static void *iralloc(uint32_t n) { return aligned_alloc(64, (n + 63u) & ~63u); }
 static void *library(void *a) { (void)a; for (;;) usleep(pi_ir_step() ? 200 : 20000); return 0; }
+static uint32_t seconds(void) { return (uint32_t)time(0); }
+static void *effects(void *a) { (void)a; for (;;) { pi_fx_step(); usleep(5000); } return 0; }
 static void *core3(void *a) { (void)a; pi_ir_worker(); return 0; }
 
 /* PI_HOST_MIDI names a pipe that stands for a controller on the Pi's USB ports: "name <text>" plugs
@@ -101,6 +104,12 @@ int main(int argc, char **argv) {
     g_dir = argc > 3 ? argv[3] : "";
     const pi_ir_io_t irio = { irsize, irread, irwrite, irfinish, irremove, iralloc, free, argc > 3 };
     pi_ir_open(&irio);
+#ifdef PI_HOST_PHASER /* effects/phaser.c compiled in: an effect's file needs a Pi */
+    { extern const rig_fx_t rig_fx; extern void pi_fx_native(int, const rig_fx_t *); pi_fx_native(1, &rig_fx); }
+#endif
+    static const pi_fx_io_t fxio = { .seconds = seconds };
+    pi_fx_open(&fxio);
+    { pthread_t c; pthread_create(&c, 0, effects, 0); }
     { pthread_t c; pthread_create(&c, 0, library, 0); }
     if (getenv("PI_HOST_CORE3")) { pthread_t c; pthread_create(&c, 0, core3, 0); }
     pthread_t t; pthread_create(&t, 0, net, 0);

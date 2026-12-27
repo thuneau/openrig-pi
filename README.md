@@ -19,6 +19,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **Six reverbs that exist only here**: Lush Hall, Lush Plate, Lush Room, Lush Bloom, Lush Choir and Lush Sky.
 - **Reverbs from impulse responses**: load WAV files of real halls, plates and springs, up to 10 seconds in stereo. The Pi keeps up to 100 of them for all presets.
 - **Four modulation effects that exist only here**: Lush Chorus with up to eight voices, Wide Chorus, True TZF (a flanger that sweeps right through zero), and the barber pole Endless Flanger.
+- **Effects you can load** from files, as you load captures, with a multi-stage phaser as the first one. [You can write your own.](raspberry-pi/effects/README.md)
 - **150 presets** on the SD card, with trails between them, setlists, a looper, a tuner and tap tempo.
 - **A riff recorder**: record up to 30 seconds of dry guitar and let the Pi loop it while you turn knobs.
 - **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
@@ -58,12 +59,12 @@ Later versions install from the app. It carries the matching version for the Pi:
 - **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb or modulation effect plays there as the ordinary one nearest to it, a NAM pedal as the Green 808 overdrive.
 - **Output level**: a new Pi starts quietly, at -12 dB. Turn it up under **Output**, below the limiter: at 0 dB the interface gets the full level.
 - **Older NAM captures** (made before A2) are too big for this engine.
-- **Security**: changing the Pi itself (updates, WiFi, restart) takes a paired app. Changing sounds doesn't: anyone on your network can. Don't open its ports to the internet.
+- **Security**: changing the Pi itself (updates, WiFi, restart, installing effects) takes a paired app. Changing sounds doesn't: anyone on your network can. Don't open its ports to the internet.
 - **Browsing TONE3000 inside the app** needs a TONE3000 key of your own. Files you downloaded there load as usual.
 
 ## Not there yet
 
-Effects you can load like captures, a rotary speaker and phasers of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
+A rotary speaker of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
 
 ## Build it yourself
 

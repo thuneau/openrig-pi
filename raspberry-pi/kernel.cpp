@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.21.2"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.22.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -251,6 +251,7 @@ private:
 #include "remote.h"
 #include "store.h"
 #include "library.h"
+#include "effects.h"
 #include "interface.h"
 
 void Monitor::Take(const void *p,unsigned count)
@@ -459,6 +460,7 @@ TShutdownMode CKernel::Run ()
 #endif
 	if(Card::open) new Card::Task;
 	new Library::Task;
+	new Effects::Task;
 	silence=new Silence;
 	Attach(&m_Logger);
 	m_Logger.SetNewTarget(nullptr);

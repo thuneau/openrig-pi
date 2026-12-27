@@ -847,3 +847,109 @@ fn every_reverb_file_arrives() {
     }
     println!("{turns} files, {} there", m.pi_reverbs.list.len());
 }
+
+/// Effects from files on a Pi (`nettest.sh`, whose log is `OPENRIG_PI_LOG`): pairing, asking, installing, playing, one
+/// that crashes, one that is too slow, removing. `OPENRIG_PI_FX` has phaser.rfx, bad1.rfx and bad2.rfx.
+#[test]
+#[ignore = "needs the emulated Pi"]
+fn effects_are_installed() {
+    use pod_midi::pi_admin as admin;
+    use pod_midi::pi_fx::State;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let dir = PathBuf::from(std::env::var("OPENRIG_PI_FX").unwrap());
+    let log = std::env::var("OPENRIG_PI_LOG").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    assert!(m.has_pi_effects() && m.pi_effects.list.is_empty());
+    m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled: true });
+    if m.bypass {
+        m.apply(TonexIntent::ToggleBypass);
+    }
+    let load = |m: &mut TonexManager, file: &str| {
+        m.apply(TonexIntent::ReadEffectFile { block: FX_MOD, path: dir.join(file) });
+        assert!(m.pi_effects.ask.is_some() && m.pi_effects.busy().is_none(), "asks first: {:?}", m.error);
+        m.apply(TonexIntent::InstallEffect(true));
+        run(m, 20.0, |m| m.pi_effects.busy().is_none());
+    };
+    m.apply(TonexIntent::ReadEffectFile { block: FX_MOD, path: dir.join("phaser.rfx") });
+    m.apply(TonexIntent::InstallEffect(false));
+    assert!(m.pi_effects.busy().is_none() && m.pi_effects.ask.is_none(), "No means no");
+    load(&mut m, "phaser.rfx");
+    assert!(m.pi_effects.failed.as_deref().is_some_and(|f| f.contains("paired")), "not without pairing: {:?}", m.pi_effects.failed);
+    let host = addr.split(':').next().unwrap();
+    admin::show_code(host).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap()).into_owned();
+    let code = text.rsplit("code [").map(|t| t[..6].to_string()).find(|c| c.bytes().all(|b| b.is_ascii_digit())).unwrap();
+    admin::pair(host, &crate::pi_menu::owner_key().unwrap(), &code).unwrap();
+
+    load(&mut m, "phaser.rfx");
+    assert!(run(&mut m, 5.0, |m| m.loaded_effect(FX_MOD) == Some(1)), "{:?} {:?}", m.pi_effects.failed, m.pi_effects.list);
+    let f = m.pi_effects.get(1).unwrap().clone();
+    assert_eq!((f.name.as_str(), f.knobs.len(), f.knobs[3].choices.len(), f.knobs[0].unit.as_str()), ("Stage Phaser", 6, 5, "Hz"));
+    run(&mut m, 4.0, |_| false);
+    assert_eq!(m.pi_effects.get(1).unwrap().state, State::Fine);
+    m.apply(TonexIntent::SaveSlot(m.active_slot));
+    run(&mut m, 2.0, |_| false);
+    for (file, number, state) in [("bad1.rfx", 2, State::Crashed), ("bad2.rfx", 3, State::Slow)] {
+        load(&mut m, file);
+        assert!(run(&mut m, 40.0, |m| m.pi_effects.get(number).is_some_and(|f| f.state == state)), "{file}: {:?} {:?}", m.pi_effects.failed, m.pi_effects.list);
+        println!("{file}: {:?}", m.pi_effects.get(number));
+        assert!(m.is_connected());
+    }
+    m.apply(TonexIntent::RetryEffect(2));
+    assert!(run(&mut m, 10.0, |m| m.pi_effects.get(2).unwrap().state == State::Fine), "tried again");
+    m.apply(super::pi_effects::effect_intent(FX_MOD, &f, 64));
+    run(&mut m, 2.0, |_| false);
+    for n in [2, 3] {
+        m.apply(TonexIntent::RemoveEffect(n));
+        assert!(run(&mut m, 15.0, |m| m.pi_effects.busy().is_none() && m.pi_effects.get(n).is_none()));
+    }
+    assert_eq!((m.pi_effects.list.len(), m.loaded_effect(FX_MOD), m.pi_effects.list[0].state), (1, Some(1), State::Fine));
+    println!("effects installed");
+}
+
+/// `OPENRIG_PI_PHASE=1` installs an effect that hangs the Pi (`bad3.rfx`) and saves it in the preset; start the Pi again
+/// with the same card, then `2`: it is left out and the Pi plays. Run it with the app's folder kept.
+#[test]
+#[ignore = "needs the emulated Pi, twice"]
+fn a_hanging_effect_is_left_out() {
+    use pod_midi::pi_admin as admin;
+    use pod_midi::pi_fx::State;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    if std::env::var("OPENRIG_PI_PHASE").unwrap() == "2" {
+        assert!(run(&mut m, 10.0, |m| m.pi_effects.get(1).is_some_and(|f| f.state == State::Aside)), "{:?}", m.pi_effects.list);
+        run(&mut m, 5.0, |_| false);
+        assert!(m.is_connected() && !m.bypass, "it plays without the effect");
+        return;
+    }
+    let host = addr.split(':').next().unwrap();
+    admin::show_code(host).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let text = String::from_utf8_lossy(&std::fs::read(std::env::var("OPENRIG_PI_LOG").unwrap()).unwrap()).into_owned();
+    let code = text.rsplit("code [").map(|t| t[..6].to_string()).find(|c| c.bytes().all(|b| b.is_ascii_digit())).unwrap();
+    admin::pair(host, &crate::pi_menu::owner_key().unwrap(), &code).unwrap();
+    m.apply(TonexIntent::ReadEffectFile { block: FX_MOD, path: PathBuf::from(std::env::var("OPENRIG_PI_FX").unwrap()).join("bad3.rfx") });
+    m.apply(TonexIntent::InstallEffect(true));
+    assert!(run(&mut m, 10.0, |m| m.loaded_effect(FX_MOD) == Some(1)), "{:?}", m.pi_effects.failed);
+    m.apply(TonexIntent::SaveSlot(m.active_slot));
+    run(&mut m, 1.0, |_| false);
+    m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled: true });
+    if m.bypass {
+        m.apply(TonexIntent::ToggleBypass);
+    }
+    m.apply(TonexIntent::SaveSlot(m.active_slot));
+    println!("lost it: {}", run(&mut m, 25.0, |m| !m.is_connected()));
+}

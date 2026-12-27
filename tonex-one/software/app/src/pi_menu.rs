@@ -88,7 +88,7 @@ const JACKS: &[(&str, &str, &str)] = &[
 ];
 
 /// This app's key, made the first time it is needed.
-fn owner_key() -> Res<OwnerKey> {
+pub(crate) fn owner_key() -> Res<OwnerKey> {
     let path = pod_store::data_dir().join(KEY_FILE);
     if let Some(k) = std::fs::read(&path).ok().and_then(|b| OwnerKey::from_seed(&b)) {
         return Ok(k);

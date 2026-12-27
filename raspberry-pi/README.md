@@ -56,7 +56,11 @@ The engine's core plays the first 12 ms sample by sample, so the reverb adds no 
 
 Rate runs from 0.03 to 8 Hz in even steps of pitch, so a ToneX plays the preset at another speed. Test: `engine/test/sweep_test.c`.
 
-`engine/rig_fx.h` is the interface these and the reverbs are written to. It is meant to become the format for effects loaded while the Pi runs, and is not final. Tests: `engine/test/lush_test.c`, and `effects_test.c`, which plays through every effect type and fails if one does nothing.
+`engine/rig_fx.h` is the interface these and the reverbs are written to, and loaded effects too. Tests: `engine/test/lush_test.c`, and `effects_test.c`, which plays through every effect type and fails if one does nothing.
+
+## Effects from files
+
+[`effects/`](effects/README.md) has the format, the tool that builds them and the first one, a phaser. `engine/pi_fx.c` loads them, `effects.h` stores them (`fx/1.rfx` to `fx/50.rfx`) and makes their memory executable, and `engine/pi_guard.S` ends a call that crashes. Installing and removing are signed commands (24 and 25, `remote.h`); the list goes over the app's connection (`5D 10`, `5D 11`).
 
 ## Riff recorder
 

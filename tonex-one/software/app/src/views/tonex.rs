@@ -5597,6 +5597,9 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
             7 => "5-Band Mark GEQ".into(),
             _ => "3-Band EQ".into(),
         },
+        FX_MOD if tonex.loaded_effect(blk).is_some() => {
+            tonex.loaded_effect(blk).and_then(|n| tonex.pi_effects.get(n)).map_or("Effect not loaded", |f| f.name.as_str()).into()
+        }
         FX_MOD if tm::pi_mod(sub_m, tonex.v16_extras.fx_ext_p[blk]).is_some() => {
             tm::pi_mod(sub_m, tonex.v16_extras.fx_ext_p[blk]).map_or("", |i| tm::PI_MODS[i].1).into()
         }
@@ -7331,22 +7334,31 @@ fn block_inspector_card(
                     if tonex.has_pi_mods() || own.is_some() {
                         pi_mod_chips(ui, blk, own, out);
                     }
+                    let loaded = tonex.loaded_effect(blk);
+                    if tonex.has_pi_effects() || loaded.is_some() {
+                        loaded_effect_chips(ui, tonex, blk, loaded, fb.p[2], out);
+                    }
                     let before = out.len();
                     model_picker(
                         ui,
                         blk,
                         eff_blk,
                         "Type:",
-                        if own.is_some() { u8::MAX } else { sub_m },
+                        if own.is_some() || loaded.is_some() { u8::MAX } else { sub_m },
                         &tm::MOD_MODELS,
                         out,
                     );
-                    if own.is_some() && out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
+                    if (own.is_some() || loaded.is_some()) && out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
                         out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [0; 4] }));
                     }
-                    tempo_sync_row(ui, blk, sync, bpm, None, on_pedal, sixteenth, out);
+                    let timed = loaded.is_none_or(|n| tonex.pi_effects.get(n).and_then(|f| f.knobs.first()).is_some_and(|k| k.unit == "Hz"));
+                    if timed {
+                        tempo_sync_row(ui, blk, sync, bpm, None, on_pedal, sixteenth, out);
+                    }
                     if let Some(i) = own {
                         show_pi_mod(ui, tonex, blk, i, fb.p, sync != TempoSubdiv::Free, out);
+                    } else if let Some(n) = loaded {
+                        show_loaded_effect(ui, tonex, blk, n, fb.p, sync != TempoSubdiv::Free, out);
                     } else {
                     fx_slider(ui, blk, 0, "Rate",     fb.p[0], move |v| format!("{:.2} Hz", tempo::mod_rate_hz(sub_m, v)), out);
                     fx_slider(ui, blk, 1, "Depth",    fb.p[1], pct_fmt, out);
@@ -9031,6 +9043,132 @@ fn pi_mod_chips(ui: &mut egui::Ui, blk: usize, own: Option<usize>, out: &mut Vec
             }
         }
     });
+}
+
+/// Effects the Pi has loaded, and loading another.
+fn loaded_effect_chips(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, now: Option<u8>, mix: u8, out: &mut Vec<Intent>) {
+    let fx = &tonex.pi_effects;
+    ui.horizontal_wrapped(|ui| {
+        inline_label(ui, RichText::new("Loaded (Pi):").size(12.0).color(theme::MUTED));
+        for f in &fx.list {
+            let by = if f.author.is_empty() { String::new() } else { format!("\nBy {}", f.author) };
+            let tip = format!("{}{by}\nOn a ToneX this preset plays {} instead.", f.about, tm::MOD_MODELS[0]);
+            if openrig_core::widgets::choice_chip(ui, now == Some(f.number), &f.name, theme::CYAN).on_hover_text(tip).clicked() && now != Some(f.number) {
+                out.push(Intent::Tonex(crate::tonex::pi_effects::effect_intent(blk, f, if now.is_some() { mix } else { 64 })));
+            }
+        }
+        if let Some(what) = fx.busy() {
+            ui.spinner();
+            ui.label(RichText::new(what).size(12.0).color(theme::MUTED));
+        } else if tonex.has_pi_effects() {
+            if ui.button("Load effect…").on_hover_text("Installs an effect from a file (.rfx) on the Pi").clicked() {
+                out.push(Intent::Tonex(TonexIntent::PickEffectFile { block: blk }));
+            }
+            if let Some(f) = now.and_then(|n| fx.get(n)) {
+                ui.menu_button("Remove…", |ui| {
+                    let used = tonex.presets_with_effect(f.number);
+                    if used > 0 {
+                        ui.label(RichText::new(format!("Saved presets of this setlist that use it: {used}")).size(11.5).color(theme::WARN));
+                    }
+                    if ui.button(format!("Take \"{}\" off the Pi", f.name)).clicked() {
+                        out.push(Intent::Tonex(TonexIntent::RemoveEffect(f.number)));
+                        ui.close_menu();
+                    }
+                });
+            }
+        }
+    });
+    if let Some(why) = &fx.failed {
+        ui.label(RichText::new(why).size(11.5).color(theme::WARN));
+    }
+}
+
+fn show_loaded_effect(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, number: u8, p: [u8; 4], synced: bool, out: &mut Vec<Intent>) {
+    use pod_midi::pi_fx::{from_settings, State};
+    let Some(f) = tonex.pi_effects.get(number) else {
+        ui.label(RichText::new(format!("Effect number {number} isn't on this Pi: the block passes your signal through")).size(12.0).color(theme::WARN));
+        return;
+    };
+    let why = match f.state {
+        State::Fine => "",
+        State::Crashed => "This effect crashed and was stopped: the block passes your signal through.",
+        State::Slow => "This effect took too long and was stopped: the block passes your signal through.",
+        State::Aside => "The Pi stopped while this effect was new, so it was left out at the last start.",
+    };
+    if !why.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(why).size(12.0).color(theme::WARN));
+            if tonex.pi_effects.busy().is_none() && ui.button("Try again").clicked() {
+                out.push(Intent::Tonex(TonexIntent::RetryEffect(number)));
+            }
+        });
+    }
+    let extra = tonex.v16_extras.fx_ext_p[blk];
+    let at = from_settings(p, extra);
+    for (i, k) in f.knobs.iter().enumerate() {
+        // Its first three are the block's own knobs 1, 2 and 4, the others extra settings.
+        let own = [Some(0), Some(1), Some(3), None, None, None][i];
+        let ext = [0, 0, 0, 0, 1, 3][i];
+        if !k.choices.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                inline_label(ui, RichText::new(format!("{}:", k.name)).size(12.0).color(theme::MUTED));
+                for (c, name) in k.choices.iter().enumerate() {
+                    if openrig_core::widgets::choice_chip(ui, k.choice(at[i]) == c, name, theme::CYAN).clicked() && k.choice(at[i]) != c {
+                        let value = k.at_choice(c);
+                        out.push(Intent::Tonex(match own {
+                            Some(pidx) => TonexIntent::SetFxParam { block: blk, pidx, value },
+                            None => {
+                                let mut params = extra;
+                                params[ext] = value;
+                                TonexIntent::SetV16FxExtP { block: blk, params }
+                            }
+                        }));
+                    }
+                }
+            });
+        } else if let Some(pidx) = own {
+            let text = |v: u8| if synced && i == 0 { format!("{:.2} Hz", tempo::mod_rate_hz(0, v)) } else { k.text(v) };
+            fx_slider(ui, blk, pidx, &k.name, at[i], text, out);
+        } else {
+            v16_ext_p_slider(ui, tonex, blk, ext, &k.name, &f.about, 0, |v| k.text(v), out);
+        }
+    }
+    fx_slider(ui, blk, 2, "Mix", p[2], |v| if v >= 127 { "Effect only".into() } else { pct_fmt(v) }, out);
+}
+
+/// Before an effect is installed: it is a program, so the user decides whether to trust it.
+pub fn show_effect_prompt(ctx: &egui::Context, tonex: &TonexManager, out: &mut Vec<Intent>) {
+    let Some(a) = &tonex.pi_effects.ask else { return };
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::new("pi-effect-prompt")).show(ctx, |ui| {
+        ui.set_width(adaptive::dialog_width(ui.ctx(), 460.0));
+        ui.heading(format!("Install \"{}\" on the Pi?", a.name));
+        ui.add_space(6.0);
+        if !a.about.is_empty() {
+            ui.label(&a.about);
+        }
+        ui.label(format!("The file says it was made by: {}", if a.author.is_empty() { "(nobody named)" } else { &a.author }));
+        if a.again {
+            ui.label("It takes the place of the effect of the same name, also in your presets.");
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("An effect is a program and can do anything on the Pi, also damage what is on its card. Install it only if you trust where it comes from.").color(theme::WARN));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(RichText::new("Install").strong()).clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Cancel").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    if modal.should_close() {
+        answer = Some(false);
+    }
+    if let Some(yes) = answer {
+        out.push(Intent::Tonex(TonexIntent::InstallEffect(yes)));
+    }
 }
 
 fn show_pi_mod(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, i: usize, p: [u8; 4], synced: bool, out: &mut Vec<Intent>) {

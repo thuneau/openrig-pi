@@ -148,6 +148,7 @@ static TShutdownMode NetTest (CLogger *log,CScheduler *scheduler,CNetSubSystem *
 	log->Write("nettest",LogNotice,"presets: %s",Card::state);
 	if(Card::open) new Card::Task;
 	new Library::Task;
+	new Effects::Task;
 	{ // a pretend interface, to try the choice of input and outputs
 		static const u8 config[]={9,2,18,0,1,1,0,128,50,9,4,1,1,1,1,2,32,0};
 		static int device;

@@ -6,6 +6,7 @@
 #include "pi_store.h"
 #include "pi_riff.h"
 #include "pi_ir.h"
+#include "pi_fx.h"
 #include "qspi_ro.h"
 #include "param_sysex.h"
 #include "preset_store.h"
@@ -140,6 +141,7 @@ int pi_engine_init(void *pool, size_t bytes) {
 
 void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     float hot[PI_BLOCK], x[PI_BLOCK], l[PI_BLOCK], r[PI_BLOCK];
+    pi_fx_block();
     for (unsigned i = 0; i < PI_BLOCK; i++) {
         x[i] = (float)in[i] * (1.0f / 8388608.0f);
     }
