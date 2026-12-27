@@ -218,7 +218,7 @@ static nam_warm_t g_ped_warm = { NAM_PLAN_NO_ENG, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
 static uint8_t    g_ped_pre;         /* g_ped_warm has to finish before the fade-out */
 static uint8_t    g_ped_sw, g_ped_sw_eng, g_ped_sw_ready; /* what the preset change puts in place */
 static uint8_t    g_ped_blk = 0xFFu; /* the block playing it: the first of its type in the chain */
-static uint8_t    g_blk_ped[FX_NUM_BLOCKS]; /* goes with g_blk_cfg */
+static uint8_t    g_blk_ped[FX_NUM_BLOCKS]; /* fx_kind; goes with g_blk_cfg */
 static uint8_t    g_aud_ped_ready;   /* these two go with g_aud_fx: the preset fading out */
 static uint8_t    g_aud_ext[FX_NUM_BLOCKS][4];
 static const uint8_t (*g_ext)[4]; /* the extra settings heard now */
@@ -292,7 +292,8 @@ static __attribute__((noinline)) void blk_changes_snap(const fx_block_t *fx) {
         g_blk_on[b]    = f->enabled ? 1.0f : 0.0f;
         g_blk_cfg[b]   = *f;
 #ifdef OPENRIG_PI
-        g_blk_ped[b] = (uint8_t)fx_is_ped((uint8_t)b, f->model, g_dsp.fx_ext_p[b]);
+        g_blk_ped[b] = fx_kind((uint8_t)b, f->model, g_dsp.fx_ext_p[b]);
+        fx_sweep_clear(fx_slot_index((uint8_t)b));
 #endif
         g_blk_prime[b] = f->enabled ? 0u : blk_prime_blocks((uint8_t)b, fx_effective_cat((uint8_t)b, f->model));
     }
@@ -4095,6 +4096,10 @@ static int volume_before_time_fx(const fx_block_t *fx, const uint8_t *ord, const
             seen_time = 1;
         } else if (seen_time && fx[blk].enabled && !block_is_linear(blk, cat)) {
             return 0;
+#ifdef OPENRIG_PI /* has_tail 2: a block that rings on by itself (a chorus' or flanger's delays) counts too */
+        } else if (has_tail == 2 && seen_time && fx[blk].enabled && (cat == FXCAT_MOD || cat == FXCAT_MOD2)) {
+            return 0;
+#endif
         }
     }
     return seen_time || has_tail;
@@ -4153,7 +4158,7 @@ static int blk_change_step(uint8_t blk, uint8_t cat, float bl[DSP_BLOCK_SIZE], f
     }
     float tgt = fb->enabled ? 1.0f : 0.0f;
 #ifdef OPENRIG_PI
-    const uint8_t ped = (uint8_t)fx_is_ped(blk, fb->model, g_ext[blk]);
+    const uint8_t ped = fx_kind(blk, fb->model, g_ext[blk]);
     if (g_blk_cfg[blk].model != fb->model || g_blk_ped[blk] != ped) {
 #else
     if (g_blk_cfg[blk].model != fb->model) {
@@ -4176,6 +4181,9 @@ static int blk_change_step(uint8_t blk, uint8_t cat, float bl[DSP_BLOCK_SIZE], f
     if (tgt > 0.0f && g_blk_prime[blk] > 0u) {
         in_t = (float)(blk_prime_blocks(blk, cat) - g_blk_prime[blk]) * (DSP_BLOCK_SIZE * FX_ONOFF_STEP);
         if (in_t == 0.0f && cat == FXCAT_MOD) fx_mod_line_clear();
+#ifdef OPENRIG_PI
+        if (in_t == 0.0f && cat == FXCAT_MOD) fx_sweep_clear(fx_slot_index(blk));
+#endif
         g_blk_prime[blk]--;
         tgt = 0.0f; /* runs unheard, to fill its memory */
     } else if (g_blk_on[blk] == tgt) {
@@ -4258,7 +4266,7 @@ static __attribute__((noinline)) void run_block_body(uint8_t blk, uint8_t cat, u
     case FXCAT_FILTER: fx_process_filter(sidx, bl, br, fb); break;
     case FXCAT_DRIVE:
 #ifdef OPENRIG_PI
-        if (g_blk_ped[blk]) { /* without its capture, or as a second one, it passes the signal on */
+        if (g_blk_ped[blk] == FX_KIND_PED) { /* without its capture, or as a second one, it passes the signal on */
             if (blk == g_ped_blk && ped_playable()) run_ped(bl, br, fb);
             break;
         }
@@ -4274,7 +4282,12 @@ static __attribute__((noinline)) void run_block_body(uint8_t blk, uint8_t cat, u
         break;
     }
     case FXCAT_EQ:     fx_process_eq(sidx, bl, br, fb); break;
-    case FXCAT_MOD:    fx_process_mod(sidx, bl, br, fb); break;
+    case FXCAT_MOD:
+#ifdef OPENRIG_PI
+        if (g_blk_ped[blk]) { fx_process_sweep(sidx, bl, br, fb, g_blk_ped[blk], g_ext[blk]); break; }
+#endif
+        fx_process_mod(sidx, bl, br, fb);
+        break;
     case FXCAT_MOD2:
         if (cold_code_ready() && fx_sub_model(fb->model) == FXMOD2_SLICER)
             fx_v16_process_slicer(sidx, bl, br, fb);
@@ -4542,11 +4555,11 @@ static void process_48_frames(const float in_mono[DSP_BLOCK_SIZE], const float d
      *   pre_env = pre * switch fade, applied at the first Delay/Reverb (or at the end if none). */
     float og_env[DSP_BLOCK_SIZE], pre_gain[DSP_BLOCK_SIZE], pre_env[DSP_BLOCK_SIZE];
 #ifdef OPENRIG_PI
-    /* A drive or an amp behind a Delay / Reverb: fading what goes into those isn't enough, it sounds on
+    /* A drive, an amp or a modulation effect behind a Delay / Reverb: fading what goes into those isn't enough, it sounds on
      * until it is cut off. Then the output fades too, tails included, until the new preset is up. */
     static uint8_t g_fade_all;
     if (g_sw_state == SW_IDLE) g_fade_all = 0u;
-    else if (g_sw_state == SW_FADEOUT && !volume_before_time_fx(fx_arr, ord_arr, lane_arr, sp, 1)) g_fade_all = 1u;
+    else if (g_sw_state == SW_FADEOUT && !volume_before_time_fx(fx_arr, ord_arr, lane_arr, sp, 2)) g_fade_all = 1u;
 #endif
     int   vol_const = 0;
     float pre_c = 1.0f, post_c = 1.0f;

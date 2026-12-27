@@ -108,11 +108,11 @@ fn every_load_takes() {
         }
         let type_first = rnd(2) == 0;
         if unit == 2 && type_first {
-            m.apply(TonexIntent::PlayNamPedal { block: 2 });
+            m.apply(nam_pedal(2));
         }
         m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: unit as u8, path: files[k].0.clone() });
         if unit == 2 && !type_first {
-            m.apply(TonexIntent::PlayNamPedal { block: 2 });
+            m.apply(nam_pedal(2));
         }
         want[unit] = Some(files[k].1);
         let quick = rnd(4) == 0;
@@ -609,7 +609,7 @@ fn a_nam_pedal_is_kept() {
     m.apply(TonexIntent::SetFxModel { block: FX_DRIVE, model: 2 });
     m.apply(TonexIntent::SetFxEnable { block: FX_DRIVE, enabled: true });
     run(&mut m, 1.0, |_| false);
-    m.apply(TonexIntent::PlayNamPedal { block: FX_DRIVE });
+    m.apply(nam_pedal(FX_DRIVE));
     assert!(run(&mut m, 3.0, |m| m.nam_pedal_block() == Some(FX_DRIVE)));
     run(&mut m, 1.0, |_| false);
     // An emulated Pi can answer the type change later than the app waits.
@@ -674,4 +674,49 @@ fn a_nam_pedal_is_kept() {
     assert_eq!(m.pi_out, Some(3), "the output level is the Pi's");
     assert!(slow() > 1.0 || m.fx[FX_DRIVE].p == [64, 64, 64, 0], "and the Pi heard the knobs too");
     println!("NAM pedal kept as \"{name}\"");
+}
+
+fn nam_pedal(block: usize) -> TonexIntent {
+    let model = pod_midi::tonex::fx_encode_model(block, pod_midi::tonex::FX_DRIVE, 0);
+    TonexIntent::PlayPiType { block, model, params: [64, 64, 64, 0], extra: [0, 0, 1, 0] }
+}
+
+/// The Pi's own modulation effects: chosen from another type, kept with the preset, back to an ordinary one.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_lush_chorus_is_kept() {
+    use pod_midi::tonex::{fx_encode_model, FX_MOD};
+    use pod_midi::tonex_models::{pi_mod, PI_MODS};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    assert!(m.has_pi_mods());
+    let slot = m.active_slot;
+    m.apply(TonexIntent::SetFxModel { block: FX_MOD, model: 4 });
+    m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled: true });
+    run(&mut m, 1.0, |_| false);
+    for i in [2usize, 0, 3, 1] {
+        let params = [40 + i as u8, 50, 64, 100];
+        m.apply(TonexIntent::PlayPiType { block: FX_MOD, model: fx_encode_model(FX_MOD, FX_MOD, PI_MODS[i].0), params, extra: [0, 0, i as u8 + 1, 0] });
+        let plays = |m: &TonexManager| pi_mod(m.fx[FX_MOD].model & 7, m.v16_extras.fx_ext_p[FX_MOD]);
+        assert!(run(&mut m, 3.0, |m| plays(m) == Some(i)), "{}", PI_MODS[i].1);
+        run(&mut m, 1.0, |_| false);
+        assert_eq!(m.fx[FX_MOD].p, params, "its own start, whatever that type was set to");
+        m.apply(TonexIntent::SetV16FxExtP { block: FX_MOD, params: [30, 90, i as u8 + 1, 127] });
+        m.apply(TonexIntent::SaveSlot(slot));
+        assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)));
+        m.apply(TonexIntent::SelectSlot(slot ^ 1));
+        run(&mut m, 1.5, |_| false);
+        m.apply(TonexIntent::SelectSlot(slot));
+        run(&mut m, 1.5, |_| false);
+        assert_eq!(plays(&m), Some(i));
+        assert_eq!((m.fx[FX_MOD].p, m.v16_extras.fx_ext_p[FX_MOD]), (params, [30, 90, i as u8 + 1, 127]));
+        assert!(!m.is_slot_dirty(slot));
+    }
+    println!("kept");
 }

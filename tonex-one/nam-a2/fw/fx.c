@@ -254,6 +254,10 @@ typedef struct {
 static rev_inst_t g_rev[FX_TIME_INSTANCES];
 #ifdef OPENRIG_PI
 #include "fx_lush.h"
+#include "fx_sweep.h"
+static uint8_t *g_sweep; /* one for each block */
+static uint8_t g_sweep_kind[FX_ASSIGNABLE_SLOTS];
+static float g_sweep_mix[FX_ASSIGNABLE_SLOTS][2];
 static uint8_t *g_lush[FX_TIME_INSTANCES];
 static uint32_t g_lush_used[FX_TIME_INSTANCES]; /* bytes from the start that may not be zero */
 #endif
@@ -1252,6 +1256,9 @@ void fx_init(void) {
     if (!g_dly_sdram_ok && sdram_ok()) g_dly_sdram_ok = dly_sdram_claim() ? 1u : 0u;
     if (sdram_ok()) plate_sdram_claim();
 #ifdef OPENRIG_PI
+    if (!g_sweep) g_sweep = (uint8_t *)sdram_alloc(FX_ASSIGNABLE_SLOTS * SWEEP_BYTES + 64u);
+    if (g_sweep) g_sweep = (uint8_t *)(((uintptr_t)g_sweep + 63u) & ~(uintptr_t)63u);
+    memset(g_sweep_kind, 0, sizeof g_sweep_kind);
     for (int k = 0; k < FX_TIME_INSTANCES; k++) {
         if (!g_lush[k]) {
             g_lush[k] = (uint8_t *)sdram_alloc(LUSH_BYTES + 64u);
@@ -2742,6 +2749,49 @@ void fx_process_mod(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZ
     st->mod_wr = wr;
     st->mod_phase = ph;
 }
+
+#ifdef OPENRIG_PI
+void fx_sweep_clear(int slot_idx) {
+    if (slot_idx >= 0 && slot_idx < FX_ASSIGNABLE_SLOTS) g_sweep_kind[slot_idx] = 0u;
+}
+/* p0 = Rate, 0.03 to 8 Hz in even steps of pitch, p1 = Depth, p2 = Mix (half: both at full level), p3 = Width or
+ * Feedback; the extra settings 0, 1 and 3 are the effect's own knobs, 0 = where it puts them itself. */
+void fx_process_sweep(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, uint8_t kind, const uint8_t ext[4]) {
+    if (!g_sweep || kind < 1u || kind > SWEEP_TYPES || slot_idx < 0 || slot_idx >= FX_ASSIGNABLE_SLOTS) return;
+    uint8_t *mem = g_sweep + (uint32_t)slot_idx * SWEEP_BYTES;
+    const rig_fx_t *fx = &fx_sweep[kind - 1u];
+    if (g_sweep_kind[slot_idx] != kind) { /* unheard now, or from silence */
+        memset(mem, 0, SWEEP_BYTES);
+        fx->start(mem);
+        g_sweep_kind[slot_idx] = kind;
+    }
+    float knob[RIG_FX_KNOBS] = { 0 }, wl[DSP_BLOCK_SIZE], wr[DSP_BLOCK_SIZE];
+    knob[SWEEP_RATE] = 0.03f * fast_exp2(8.0589f * (float)b->p[0] * (1.0f / 127.0f));
+    if (g_fx_beat_cycles[slot_idx]) knob[SWEEP_RATE] = (float)beat_lfo(slot_idx, NULL) * (1.0f / 89478.485f);
+    knob[SWEEP_DEPTH] = (float)b->p[1] * (1.0f / 127.0f);
+    knob[SWEEP_BODY]  = (float)b->p[3] * (1.0f / 127.0f);
+    static const uint8_t own[3] = { 0u, 1u, 3u };
+    for (int k = 0; k < 3; k++) {
+        const rig_fx_knob_t *q = &fx->knob[SWEEP_TONE + k];
+        const uint8_t v = ext[own[k]];
+        knob[SWEEP_TONE + k] = v ? q->lo + (float)(v - 1u) * (q->hi - q->lo) * (1.0f / 126.0f) : q->normal;
+    }
+    fx->process(mem, l, r, wl, wr, DSP_BLOCK_SIZE, knob);
+    const float m = (float)b->p[2] * (1.0f / 64.0f);
+    float dry = m > 1.0f ? (2.0f - m) * (64.0f / 63.0f) - 1.0f / 63.0f : 1.0f, wet = m < 1.0f ? m : 1.0f;
+    if (b->p[2] >= 127u) dry = 0.0f;
+    const float e = dry * dry + wet * wet; /* 1 to 2 */
+    float level = 0.85f; /* 1 / sqrt(e) */
+    for (int k = 0; k < 3; k++) level *= 1.5f - 0.5f * e * level * level;
+    float *mix = g_sweep_mix[slot_idx]; /* the knob without steps */
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        mix[0] += 0.004f * (dry * level - mix[0]);
+        mix[1] += 0.004f * (wet * level - mix[1]);
+        l[i] = l[i] * mix[0] + wl[i] * mix[1];
+        r[i] = r[i] * mix[0] + wr[i] * mix[1];
+    }
+}
+#endif
 
 /* ----------------------------------------------------------------------------
  * 11. MOD 2 (Stackable with Mod 1!)

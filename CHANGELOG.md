@@ -2,6 +2,17 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
+## v0.20.0, 2026-12-27
+
+- Four modulation effects of the Pi's own, in the Modulation 1 section:
+  - Lush Chorus: 2 to 8 voices from left to right, each drifting in its own way.
+  - Wide Chorus: a studio rack chorus that opens up the sides and leaves the middle clear.
+  - Jet Flanger: the sweep rushes right through zero, as with two tape machines, and adds no latency.
+  - Endless Flanger: a barber pole, falling or rising for ever.
+- Fixed: a click when changing presets with a chorus, flanger or phaser behind a delay or reverb.
+
+A ToneX plays the nearest ordinary type instead.
+
 ## v0.19.1, 2026-12-26
 
 - A NAM pedal: a Drive block can play a capture of its own, beside the two NAM amps, as A2-Full or A2-Lite. One per preset. A ToneX plays the Green 808 there instead.

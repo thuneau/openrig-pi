@@ -4002,6 +4002,11 @@ impl TonexMidi {
         self.is_pi && self.pi_flags & 0x08 != 0
     }
 
+    /// A Pi from v0.20 on: [`crate::tonex_models::PI_MODS`].
+    pub fn has_pi_mods(&self) -> bool {
+        self.is_pi && self.pi_flags & 0x10 != 0
+    }
+
     /// Asks which capture `slot` holds for the NAM pedal (answered by [`TonexEvent::PiPedal`]).
     pub fn request_pi_pedal(&mut self, slot: u8) -> Result<()> {
         self.pi_pedal_cmd(9, slot)

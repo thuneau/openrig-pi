@@ -240,7 +240,7 @@ static void ped_report(int slot) {
 static void pi_command(const uint8_t *p, int n) {
     if (n < 1) return;
     if (p[0] == 0u) {
-        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x0Fu /* plays A2-Full, records riffs, has the NAM pedal and the output level */ };
+        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x1Fu /* plays A2-Full, records riffs, has the NAM pedal, the output level and the modulation of its own */ };
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);

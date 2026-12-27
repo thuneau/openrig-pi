@@ -5576,6 +5576,9 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
             7 => "5-Band Mark GEQ".into(),
             _ => "3-Band EQ".into(),
         },
+        FX_MOD if tm::pi_mod(sub_m, tonex.v16_extras.fx_ext_p[blk]).is_some() => {
+            tm::pi_mod(sub_m, tonex.v16_extras.fx_ext_p[blk]).map_or("", |i| tm::PI_MODS[i].1).into()
+        }
         FX_MOD => match sub_m {
             1 => "Tri-Chorus".into(),
             2 => "Classic Flanger".into(),
@@ -7299,20 +7302,33 @@ fn block_inspector_card(
                     }
                 }
                 FX_MOD => {
+                    let extra = tonex.v16_extras.fx_ext_p[blk];
+                    let own = tm::pi_mod(sub_m, extra);
+                    if tonex.has_pi_mods() || own.is_some() {
+                        pi_mod_chips(ui, blk, own, out);
+                    }
+                    let before = out.len();
                     model_picker(
                         ui,
                         blk,
                         eff_blk,
                         "Type:",
-                        sub_m,
+                        if own.is_some() { u8::MAX } else { sub_m },
                         &tm::MOD_MODELS,
                         out,
                     );
+                    if own.is_some() && out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
+                        out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [0; 4] }));
+                    }
                     tempo_sync_row(ui, blk, sync, bpm, None, on_pedal, sixteenth, out);
+                    if let Some(i) = own {
+                        show_pi_mod(ui, tonex, blk, i, fb.p, sync != TempoSubdiv::Free, out);
+                    } else {
                     fx_slider(ui, blk, 0, "Rate",     fb.p[0], move |v| format!("{:.2} Hz", tempo::mod_rate_hz(sub_m, v)), out);
                     fx_slider(ui, blk, 1, "Depth",    fb.p[1], pct_fmt, out);
                     fx_slider(ui, blk, 2, "Mix",      fb.p[2], pct_fmt, out);
                     fx_slider(ui, blk, 3, "Feedback", fb.p[3], pct_fmt, out);
+                    }
                     v16_out_vol_row(ui, tonex, blk, out);
                 }
                 FX_MOD2 => {
@@ -8948,10 +8964,84 @@ fn nam_pedal_chip(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, ped: bool
             let tip = "Plays a NAM capture of a drive pedal, beside the two NAM amps. On a ToneX this preset plays the Green 808 instead.";
             let r = openrig_core::widgets::choice_chip(ui, ped, "NAM Pedal", theme::CYAN).on_hover_text(tip);
             if r.on_disabled_hover_text("This preset has its NAM pedal in another block already").clicked() && !ped {
-                out.push(Intent::Tonex(TonexIntent::PlayNamPedal { block: blk }));
+                out.push(Intent::Tonex(TonexIntent::PlayPiType {
+                    block: blk,
+                    model: fx_encode_model(blk, FX_DRIVE, 0),
+                    params: [64, 64, 64, 0],
+                    extra: [0, 0, tm::EXTRA_NAM_PEDAL, 0],
+                }));
             }
         });
     });
+}
+
+/// The Pi's own modulation effects, ahead of the ordinary types.
+fn pi_mod_chips(ui: &mut egui::Ui, blk: usize, own: Option<usize>, out: &mut Vec<Intent>) {
+    const WHAT: [&str; 4] = [
+        "Up to eight voices spread from left to right, each drifting in its own way",
+        "Studio rack chorus: opens up the sides and leaves the middle clear. Needs stereo",
+        "The sound of two tape machines: the sweep rushes right through zero",
+        "Barber pole: seems to rise or fall for ever",
+    ];
+    const START: [[u8; 4]; 4] = [[66, 64, 64, 127], [64, 70, 64, 96], [43, 80, 64, 52], [37, 80, 64, 88]];
+    ui.horizontal_wrapped(|ui| {
+        inline_label(ui, RichText::new("Lush (Pi):").size(12.0).color(theme::MUTED));
+        for (i, (sub, name)) in tm::PI_MODS.iter().enumerate() {
+            let tip = format!("{}. On a ToneX this preset plays {} instead.", WHAT[i], tm::MOD_MODELS[*sub as usize]);
+            if openrig_core::widgets::choice_chip(ui, own == Some(i), *name, theme::CYAN).on_hover_text(tip).clicked() && own != Some(i) {
+                out.push(Intent::Tonex(TonexIntent::PlayPiType {
+                    block: blk,
+                    model: fx_encode_model(blk, FX_MOD, *sub),
+                    params: START[i],
+                    extra: [0, 0, i as u8 + 1, 0],
+                }));
+            }
+        }
+    });
+}
+
+fn show_pi_mod(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, i: usize, p: [u8; 4], synced: bool, out: &mut Vec<Intent>) {
+    let sub = tm::PI_MODS[i].0;
+    let flanger = i >= 2;
+    // Synced, the knob stands for the speed an ordinary type would need; the Pi follows the beat itself.
+    fx_slider(ui, blk, 0, "Rate", p[0], move |v| format!("{:.2} Hz", if synced { tempo::mod_rate_hz(sub, v) } else { tm::pi_mod_hz(v) }), out);
+    fx_slider(ui, blk, 1, "Depth", p[1], pct_fmt, out);
+    fx_slider(ui, blk, 2, "Mix", p[2], |v| if v >= 127 { "Effect only".into() } else { pct_fmt(v) }, out);
+    if i == 1 {
+        fx_slider(ui, blk, 3, "Width", p[3], |v| if v == 0 { "Mono".into() } else { format!("{:.0} %", f32::from(v) * 200.0 / 127.0) }, out);
+    } else {
+        fx_slider(ui, blk, 3, if flanger { "Feedback" } else { "Width" }, p[3], pct_fmt, out);
+    }
+    let own_pct = |v: u8| format!("{:.0} %", f32::from(v.max(1) - 1) * 100.0 / 126.0);
+    let tone = [114, 64, 127, 127][i];
+    v16_ext_p_slider(ui, tonex, blk, 0, "Tone", "How bright the effect is; your guitar itself stays as it is", tone, own_pct, out);
+    let between = |lo: f32, hi: f32| move |v: u8| lo + f32::from(v.max(1) - 1) * (hi - lo) / 126.0;
+    match i {
+        0 => {
+            v16_ext_p_slider(ui, tonex, blk, 1, "Voices", "How many voices, 2 to 8", 127, move |v| format!("{:.1}", between(2.0, 8.0)(v)), out);
+            v16_ext_p_slider(ui, tonex, blk, 3, "Spacing", "How far the voices lie apart in time: close is a chorus, far is a crowd", 41, move |v| format!("{:.0} ms", between(2.0, 40.0)(v)), out);
+        }
+        1 => v16_ext_p_slider(ui, tonex, blk, 1, "Delay", "How late the effect comes: more is wider and less tight", 20, move |v| format!("{:.1} ms", between(0.0, 20.0)(v)), out),
+        _ => {
+            let def = if i == 2 { 39 } else { 64 };
+            v16_ext_p_slider(ui, tonex, blk, 1, "Stereo", "How far the sweep of the right side is behind the left", def, own_pct, out);
+            let extra = tonex.v16_extras.fx_ext_p[blk];
+            let (label, names, tips) = if i == 2 {
+                ("At zero:", ["Full", "Silent"], ["The copy adds to the guitar", "The copy is turned over: as the sweep passes zero the sound disappears for a moment"])
+            } else {
+                ("Direction:", ["Falling", "Rising"], ["The sweep falls for ever", "The sweep rises for ever"])
+            };
+            ui.horizontal_wrapped(|ui| {
+                inline_label(ui, RichText::new(label).size(12.0).color(theme::MUTED));
+                let now = usize::from(extra[3] >= 64);
+                for k in 0..2 {
+                    if openrig_core::widgets::choice_chip(ui, now == k, names[k], theme::CYAN).on_hover_text(tips[k]).clicked() && now != k {
+                        out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [extra[0], extra[1], extra[2], if k == 1 { 127 } else { 0 }] }));
+                    }
+                }
+            });
+        }
+    }
 }
 
 fn show_nam_pedal(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, slot: u8, p: [u8; 4], out: &mut Vec<Intent>) {

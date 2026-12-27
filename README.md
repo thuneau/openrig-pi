@@ -17,6 +17,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **A chain of up to 20 blocks** in any order: two amps, two cabs and 16 effects, in one line or split into two paths.
 - **Effects**: gates, compressors, drives, boosts, fuzz, EQs, dynamic EQ, wah and filters, pitch, chorus, flanger, phaser, rotary, tremolo, delays, reverbs, freeze, feedback, lo-fi and more. Up to two each of delay, reverb, pitch and Mod 1.
 - **Six reverbs that exist only here**: Lush Hall, Lush Plate, Lush Room, Lush Bloom, Lush Choir and Lush Sky.
+- **Four modulation effects that exist only here**: Lush Chorus with up to eight voices, Wide Chorus, Jet Flanger that sweeps through zero, and the barber pole Endless Flanger.
 - **150 presets** on the SD card, with trails between them, setlists, a looper, a tuner and tap tempo.
 - **A riff recorder**: record up to 30 seconds of dry guitar and let the Pi loop it while you turn knobs.
 - **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
@@ -53,7 +54,7 @@ Later versions install from the app. It carries the matching version for the Pi:
 ## Good to know
 
 - **Latency** is a setting: the Pi holds 144, 96 or 64 samples in reserve (3, 2 or 1.3 ms). The interface and USB add their own.
-- **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb plays there as the ordinary reverb nearest to it, a NAM pedal as the Green 808 overdrive.
+- **Presets from OpenRig for ToneX One** load here. Presets made here load there too, as long as they use no more than the pedal's 14 blocks. A lush reverb or modulation effect plays there as the ordinary one nearest to it, a NAM pedal as the Green 808 overdrive.
 - **Output level**: a new Pi starts quietly, at -12 dB. Turn it up under **Output**, below the limiter: at 0 dB the interface gets the full level.
 - **Older NAM captures** (made before A2) are too big for this engine.
 - **Security**: changing the Pi itself (updates, WiFi, restart) takes a paired app. Changing sounds doesn't: anyone on your network can. Don't open its ports to the internet.
@@ -61,7 +62,7 @@ Later versions install from the app. It carries the matching version for the Pi:
 
 ## Not there yet
 
-Reverbs from impulse response files, effects you can load like captures, more modulation, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
+Reverbs from impulse response files, effects you can load like captures, a rotary speaker and phasers of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
 
 ## Build it yourself
 
@@ -88,7 +89,7 @@ How it works inside, and the tests: [raspberry-pi/README.md](raspberry-pi/README
 
 | Folder | What it is |
 |---|---|
-| `raspberry-pi/` | Everything that is only for the Pi: start-up, USB audio, network, SD card, lush reverbs |
+| `raspberry-pi/` | Everything that is only for the Pi: start-up, USB audio, network, SD card, lush reverbs and modulation |
 | `tonex-one/nam-a2/fw/` | The pedal's firmware. The Pi runs its engine; changes for the Pi are marked `OPENRIG_PI` |
 | `tonex-one/software/`, `core/` | The app |
 
@@ -98,7 +99,7 @@ The pages in `tonex-one/` and `core/` come from OpenRig for ToneX One and descri
 
 - **[thuneau](https://github.com/thuneau)**: the idea, the direction, all the testing and listening.
 - **Codex** (OpenAI): v0.1 to v0.4.1. The first sound on the Pi, USB audio with the EVO 4, the amps and effects of the first rigs, network control, and trying a new version with a way back, which updates still use.
-- **Claude** (Anthropic): from v0.5 on. The pedal's whole engine, A2-Full captures, the connection to the OpenRig app, WiFi, saving, other interfaces and the lush reverbs.
+- **Claude** (Anthropic): from v0.5 on. The pedal's whole engine, A2-Full captures, the connection to the OpenRig app, WiFi, saving, other interfaces and the lush reverbs and modulation.
 
 ## Thanks and licenses
 

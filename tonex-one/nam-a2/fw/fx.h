@@ -296,8 +296,17 @@ static inline uint8_t fx_sub_model(uint8_t raw_model) {
 /* The Pi's NAM pedal: a Drive block of the first type (TS808, which a pedal plays instead) whose third
  * extra setting is this. It plays the preset's third capture; one per preset. */
 #define FX_EXT_PED 1u
+/* What a block really plays on the Pi, beyond its type: its own modulation effects (fx_sweep.h) by number, the NAM
+ * pedal, or 0. A change of this is a change of type. */
+#define FX_KIND_PED 0x80u
 static inline int fx_is_ped(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
     return ext[2] == FX_EXT_PED && fx_sub_model(raw_model) == 0u && fx_effective_cat(blk, raw_model) == FXCAT_DRIVE;
+}
+static inline uint8_t fx_kind(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
+    static const uint8_t sweep_type[4] = { 1u, 0u, 3u, 2u }; /* Tri-Chorus, Stereo Chorus, Jet, Classic Flanger */
+    if (fx_is_ped(blk, raw_model, ext)) return FX_KIND_PED;
+    if (fx_effective_cat(blk, raw_model) != FXCAT_MOD || ext[2] < 1u || ext[2] > 4u) return 0u;
+    return sweep_type[ext[2] - 1u] == fx_sub_model(raw_model) ? ext[2] : 0u;
 }
 #endif
 
@@ -408,6 +417,11 @@ void fx_process_drive2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_
 void fx_process_eq(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
 #ifdef FX_CLICKLESS_BLOCKS
 void fx_mod_line_clear(void);
+#ifdef OPENRIG_PI
+/* One of the Pi's own modulation effects in this block (kind from fx_kind, with the block's extra settings). */
+void fx_process_sweep(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, uint8_t kind, const uint8_t ext[4]);
+void fx_sweep_clear(int slot_idx);
+#endif
 #endif
 void fx_process_mod(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
 void fx_process_mod2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);

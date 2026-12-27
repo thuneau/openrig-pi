@@ -1928,8 +1928,9 @@ pub enum TonexIntent {
     /// preset's notes, as one undo step: undo takes both back.
     LoadCaptureWithCredit { slot: u8, nam_unit: u8, path: String, credit: String },
     ClearNam2(u8),
-    /// Makes a block the preset's NAM pedal, its knobs in the middle.
-    PlayNamPedal { block: usize },
+    /// Makes a block one of the Pi's own types: `model` (what a ToneX plays) with these extra settings, and
+    /// the knobs where that one starts.
+    PlayPiType { block: usize, model: u8, params: [u8; 4], extra: [u8; 4] },
     /// Takes the NAM pedal's capture out of a preset.
     ClearPedal(u8),
     /// The Pi's output level, half dB below full scale.
@@ -2868,8 +2869,8 @@ pub struct TonexManager {
     live_nam: [NamAsset; 3],
     /// The Pi has a NAM pedal capture in the preset that's playing (from its answer).
     pub pedal_ready: bool,
-    /// A block on its way to being the NAM pedal, once its new type's own settings are in.
-    pedal_wait: Option<usize>,
+    /// A [`TonexIntent::PlayPiType`] that waits until its type's own settings are in.
+    pi_type_wait: Option<TonexIntent>,
     /// The preset that was asked about.
     pedal_asked: Option<u8>,
     /// The Pi's output level, half dB below full scale; `None`: not known, or not a Pi that has one.
@@ -3293,7 +3294,7 @@ impl TonexManager {
             live_nam: Default::default(),
             pedal_ready: false,
             pedal_asked: None,
-            pedal_wait: None,
+            pi_type_wait: None,
             pi_out: None,
             pedal_stored: vec![None; MAX_NUM_SLOTS],
             pedal_total_slots: LEGACY_NUM_SLOTS,
@@ -5919,14 +5920,15 @@ impl TonexManager {
         }
         self.pump_spectrum(Instant::now());
         self.poll_type_switch(Instant::now());
-        if let Some(block) = self.pedal_wait.filter(|_| !self.type_switch_pending()) {
-            self.pedal_wait = None;
-            if pod_midi::tonex_models::is_nam_pedal(block, self.fx[block].model, [0, 0, 1, 0]) {
-                self.apply(TonexIntent::PlayNamPedal { block });
+        if self.pi_type_wait.is_some() && !self.type_switch_pending() {
+            if let Some(TonexIntent::PlayPiType { block, model, params, extra }) = self.pi_type_wait.take() {
+                if self.plays_model(block, model) {
+                    self.apply(TonexIntent::PlayPiType { block, model, params, extra });
+                }
             }
         }
         if self.pedal_asked != Some(self.active_slot) {
-            self.pedal_wait = None;
+            self.pi_type_wait = None;
             self.pedal_asked = Some(self.active_slot);
             self.pedal_ready = false;
             if let Some(dev) = self.device.as_mut() {
@@ -8668,9 +8670,9 @@ impl TonexManager {
             TonexIntent::ClearNam2(slot) => UndoKind::Capture { slot: *slot, unit: 1, label: "Clear NAM 2".into() },
             TonexIntent::ClearPedal(slot) => UndoKind::Capture { slot: *slot, unit: PEDAL_UNIT, label: "Clear NAM pedal".into() },
             TonexIntent::SetPiOut(_) => UndoKind::Keep,
-            // With another type first, that switch is its own step and this one follows (`pedal_wait`).
-            TonexIntent::PlayNamPedal { block } if !pod_midi::tonex_models::is_nam_pedal(*block, self.fx[*block].model, [0, 0, 1, 0]) => UndoKind::Keep,
-            TonexIntent::PlayNamPedal { .. } => record("NAM pedal".into(), None),
+            // With another type first, that switch is its own step and this one follows (`pi_type_wait`).
+            TonexIntent::PlayPiType { block, model, .. } if !self.plays_model(*block, *model) => UndoKind::Keep,
+            TonexIntent::PlayPiType { .. } => record("Type".into(), None),
             TonexIntent::LoadIrFile { slot, .. }
             | TonexIntent::ClearIr { slot, .. }
             | TonexIntent::PullSlotFromPedal(slot)
@@ -10048,14 +10050,13 @@ impl TonexManager {
                 }
                 self.status = Some(format!("Cleared NAM 2 on slot {}", slot + 1));
             }
-            TonexIntent::PlayNamPedal { block } => {
-                let extra = [0, 0, pod_midi::tonex_models::EXTRA_NAM_PEDAL, 0];
-                if !pod_midi::tonex_models::is_nam_pedal(block, self.fx[block].model, extra) {
-                    self.apply_intent(TonexIntent::SetFxModel { block, model: pod_midi::tonex::fx_encode_model(block, FX_DRIVE, 0) });
-                    self.pedal_wait = Some(block);
+            TonexIntent::PlayPiType { block, model, params, extra } => {
+                if !self.plays_model(block, model) {
+                    self.apply_intent(TonexIntent::SetFxModel { block, model });
+                    self.pi_type_wait = Some(TonexIntent::PlayPiType { block, model, params, extra });
                     return;
                 }
-                for (pidx, value) in [(0, 64), (1, 64), (2, 64), (3, 0)] {
+                for (pidx, value) in params.into_iter().enumerate() {
                     self.apply_intent(TonexIntent::SetFxParam { block, pidx, value });
                 }
                 self.apply_intent(TonexIntent::SetV16FxExtP { block, params: extra });
@@ -12627,6 +12628,18 @@ impl TonexManager {
         self.device.as_ref().map_or(crate::window_pedal::is_pi(), TonexMidi::has_nam_pedal)
     }
 
+    /// The same for the Pi's own modulation effects.
+    pub fn has_pi_mods(&self) -> bool {
+        self.device.as_ref().map_or(crate::window_pedal::is_pi(), TonexMidi::has_pi_mods)
+    }
+
+    /// `block` is set to the type `model` means (a block's own first type can be written in two ways).
+    fn plays_model(&self, block: usize, model: u8) -> bool {
+        use pod_midi::tonex::{fx_effective_block, fx_sub_model};
+        let now = self.fx[block].model;
+        fx_effective_block(block, now) == fx_effective_block(block, model) && fx_sub_model(block, now) == fx_sub_model(block, model)
+    }
+
     /// Where the preset on screen plays its NAM pedal: the first Drive block of that type in the chain.
     pub fn nam_pedal_block(&self) -> Option<usize> {
         self.chain_order.iter().map(|&b| b as usize).find(|&b| b < FX_NUM_BLOCKS && self.is_nam_pedal(b))
@@ -13147,7 +13160,7 @@ impl TonexManager {
         self.device = None;
         self.pedal_ready = false;
         self.pedal_asked = None;
-        self.pedal_wait = None;
+        self.pi_type_wait = None;
         self.pi_out = None;
         self.spectrum_asked = None;
         self.spectrum_of = None;

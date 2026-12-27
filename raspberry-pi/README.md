@@ -37,7 +37,20 @@ The pedal has 14 blocks: two amps, two cabs and ten effects. The Pi has six effe
 
 The reverb block's third extra setting (1 to 6, in this order) chooses it; 1, 2 and 4 are Modulation, Pre-delay and its own knob, 0 = the reverb's own value.
 
-`engine/rig_fx.h` is the interface they are written to. It is meant to become the format for effects loaded while the Pi runs, and is not final. Tests: `engine/test/lush_test.c`, and `effects_test.c`, which plays through every effect type and fails if one does nothing.
+## Modulation effects of the Pi's own
+
+`engine/fx_sweep.c`, one instance for every block. Modulation 1's third extra setting (1 to 4) chooses them:
+
+| | Stored as, and played by a ToneX as | Extra settings 1, 2 and 4 |
+|---|---|---|
+| Lush Chorus: 2 to 8 voices | Tri-Chorus | Tone, Voices, Spacing |
+| Wide Chorus: two delays a side, resting at the ends | Stereo Chorus | Tone, Delay |
+| Jet Flanger: through zero, without latency | Jet Thru-Zero Flanger | Tone, Stereo, silent at zero |
+| Endless Flanger: barber pole | Classic Flanger | Tone, Stereo, rising |
+
+Rate runs from 0.03 to 8 Hz in even steps of pitch, so a ToneX plays the preset at another speed. Test: `engine/test/sweep_test.c`.
+
+`engine/rig_fx.h` is the interface these and the reverbs are written to. It is meant to become the format for effects loaded while the Pi runs, and is not final. Tests: `engine/test/lush_test.c`, and `effects_test.c`, which plays through every effect type and fails if one does nothing.
 
 ## Riff recorder
 

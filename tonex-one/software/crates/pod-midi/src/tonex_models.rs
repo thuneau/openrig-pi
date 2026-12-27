@@ -53,6 +53,21 @@ pub fn is_nam_pedal(block: usize, model: u8, extra: [u8; 4]) -> bool {
     extra[2] == EXTRA_NAM_PEDAL && model & 7 == 0 && crate::tonex::fx_effective_block(block, model) == crate::tonex::FX_DRIVE
 }
 
+/// The Pi's own modulation effects (`raspberry-pi/engine/fx_sweep.c`): the type each one is stored as, which
+/// is what a ToneX plays instead, and its name. The block's third extra setting is the number here plus 1.
+pub const PI_MODS: [(u8, &str); 4] = [(1, "Lush Chorus"), (0, "Wide Chorus"), (3, "Jet Flanger"), (2, "Endless Flanger")];
+
+/// Which of [`PI_MODS`] a modulation block of type `sub` with these extra settings is.
+pub fn pi_mod(sub: u8, extra: [u8; 4]) -> Option<usize> {
+    let i = (extra[2] as usize).checked_sub(1)?;
+    (PI_MODS.get(i)?.0 == sub).then_some(i)
+}
+
+/// Their Rate knob.
+pub fn pi_mod_hz(knob: u8) -> f32 {
+    0.03 * (8.0589 * f32::from(knob.min(127)) / 127.0).exp2()
+}
+
 /// Its Tone (a tilt, dB of treble against bass / 2) and Level knobs in dB; `None`: silent.
 pub fn nam_pedal_tone_db(knob: u8) -> f32 {
     (f32::from(knob.min(127)) - 64.0) * 9.0 / 63.0
