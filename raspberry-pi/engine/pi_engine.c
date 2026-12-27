@@ -5,6 +5,7 @@
 #include "pi_par.h"
 #include "pi_store.h"
 #include "pi_riff.h"
+#include "pi_ir.h"
 #include "qspi_ro.h"
 #include "param_sysex.h"
 #include "preset_store.h"
@@ -112,6 +113,8 @@ int pi_engine_init(void *pool, size_t bytes) {
     pi_full_init(pool);
     pi_riff_init((float *)((uint8_t *)pool + full));
     full += (PI_RIFF_BYTES + 63u) & ~63u;
+    pi_ir_init((uint8_t *)pool + full);
+    full += (pi_ir_bytes() + 63u) & ~(size_t)63u;
     pi_platform_init((uint8_t *)pool + full, bytes - full);
     dsp_init();    /* the pedal's own factory presets on the factory capture */
     looper_init(); /* takes the rest of the pool, so it comes last, as on the pedal */

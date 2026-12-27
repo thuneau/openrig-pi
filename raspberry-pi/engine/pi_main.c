@@ -5,6 +5,7 @@
 #include "pi_nam_full.h"
 #include "pi_store.h"
 #include "pi_riff.h"
+#include "pi_ir.h"
 #include "pi_engine.h"
 #include <string.h>
 /* Reads the pedal's boot flash at its fixed address. Must stay unused: see pi_main_init. */
@@ -207,6 +208,12 @@ static int controller_step(void) {
  *   5D 09 <preset 2x7 bits, 7F 7F = playing> the NAM pedal's capture? -> 5D 09 <preset 2x7> <there> <name>
  *   5D 0A <preset 2x7 bits>                 take that capture out -> as 09
  *   5D 0B [half dB below full, 7F = off]    output level -> 5D 0B <level>, sent by itself when it changes
+ *   5D 0C <offset 4x7> <7-bit groups>      a piece of a reverb's file (pi_ir.h)
+ *   5D 0D <number> <bytes 4x7> <crc 5x7>    the pieces make this file -> 5D 0D <number> <0 stored, 1 no room,
+ *                                           2 stored, but there is no card to keep it, 3 damaged, 4 busy>
+ *   5D 0E                                   which files are there? -> one 5D 0E <number> <tenths of a second 2x7>
+ *                                           <channels> <name> each, then 5D 0E 0. Also sent when that changes.
+ *   5D 0F <number>                          remove that file -> 5D 0D as above, 0 = removed
  *   5D 07 ...                               the riff recorder (pi_riff.c)
  * An A2-Full capture is stored first, then loaded like any other: the app sends its handle
  * (pi_nam_full.h) through the ordinary upload. */
@@ -237,10 +244,40 @@ static void ped_report(int slot) {
     }
     pi_reply(9u, r, n);
 }
+static int g_ir_list;                    /* the next file to tell the app about, 0 = none */
+static uint32_t g_ir_told = ~0u;         /* the library the app knows */
+static void ir_reply(int file, int result) {
+    const uint8_t r[2] = { (uint8_t)file, (uint8_t)result };
+    pi_reply(13u, r, 2);
+}
+static int ir_step(void) { /* 1 = did something */
+    const int app = g_stats.configured && g_proto.role == PROTO_ROLE_EDITOR;
+    int file;
+    const int r = pi_ir_result(&file);
+    if (r >= 0) { if (app) ir_reply(file, r); return 1; }
+    if (!app) return 0;
+    if (g_ir_told != pi_ir_serial() && !g_ir_list) { g_ir_told = pi_ir_serial(); g_ir_list = 1; }
+    if (!g_ir_list || pi_link_tx_used() > 2048u) return 0;
+    uint8_t m[48] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, 14u, 0u };
+    int n = 7;
+    char name[32];
+    float seconds;
+    uint32_t channels;
+    while (g_ir_list <= (int)PI_IR_COUNT && !pi_ir_info(g_ir_list, name, &seconds, &channels)) g_ir_list++;
+    if (g_ir_list <= (int)PI_IR_COUNT) {
+        const uint32_t t = (uint32_t)(seconds * 10.0f + 0.5f);
+        m[6] = (uint8_t)g_ir_list++;
+        m[n++] = (uint8_t)(t & 127u); m[n++] = (uint8_t)(t >> 7); m[n++] = (uint8_t)channels;
+        for (int i = 0; i < 31 && name[i]; i++) m[n++] = (uint8_t)name[i] & 0x7Fu;
+    } else g_ir_list = 0;
+    m[n++] = 0xF7;
+    usb_midi_send_sysex(m, n);
+    return 1;
+}
 static void pi_command(const uint8_t *p, int n) {
     if (n < 1) return;
     if (p[0] == 0u) {
-        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x1Fu /* plays A2-Full, records riffs, has the NAM pedal, the output level and the modulation of its own */ };
+        const uint8_t r[4] = { 1u, FX_NUM_BLOCKS, FX_TIME_INSTANCES, 0x3Fu /* plays A2-Full, records riffs, has the NAM pedal, the output level, modulation of its own and reverbs from files */ };
         pi_reply(0u, r, 4);
     } else if (g_proto.role != PROTO_ROLE_EDITOR) {
         proto_send_error(PI_CMD, PROTO_ERR_ROLE);
@@ -256,15 +293,23 @@ static void pi_command(const uint8_t *p, int n) {
         out_report();
     } else if (p[0] == 7u) {
         pi_riff_command(p + 1, n - 1);
-    } else if (p[0] == 1u && n >= 5) {
-        uint32_t off = (uint32_t)p[1] | ((uint32_t)p[2] << 7) | ((uint32_t)p[3] << 14);
+    } else if (p[0] == 13u && n >= 11) {
+        const uint32_t bytes = (uint32_t)p[2] | ((uint32_t)p[3] << 7) | ((uint32_t)p[4] << 14) | ((uint32_t)p[5] << 21);
+        if (!pi_ir_store(p[1], bytes, unpack_u32_5(p + 6))) ir_reply(p[1], 3);
+    } else if (p[0] == 14u) {
+        g_ir_list = 1;
+    } else if (p[0] == 15u && n >= 2) {
+        if (!pi_ir_drop(p[1])) ir_reply(p[1], 4);
+    } else if ((p[0] == 1u && n >= 5) || (p[0] == 12u && n >= 6)) {
+        const int first = p[0] == 12u ? 5 : 4; /* four bytes of offset, or three */
+        uint32_t off = (uint32_t)p[1] | ((uint32_t)p[2] << 7) | ((uint32_t)p[3] << 14) | (first == 5 ? (uint32_t)p[4] << 21 : 0u);
         uint8_t raw[280];
         uint32_t k = 0;
-        for (int i = 4; i < n;) {
+        for (int i = first; i < n;) {
             uint8_t msbs = p[i++];
             for (int b = 0; b < 7 && i < n; b++) raw[k++] = (uint8_t)(p[i++] | (((msbs >> b) & 1u) << 7));
         }
-        pi_full_piece(off, raw, k);
+        if (first == 5) pi_ir_piece(off, raw, k); else pi_full_piece(off, raw, k);
     } else if ((p[0] == 2u || p[0] == 3u) && n >= 6) {
         uint32_t crc = unpack_u32_5(p + 1);
         uint8_t r = (uint8_t)(p[0] == 2u ? pi_full_store(crc) : !pi_full_have(crc));
@@ -306,12 +351,14 @@ int pi_main_poll(void) {
         g_tx_mark = g_tx_w;
         g_ctl_told = g_out_told = ~0u;
         g_ctl_learn = 0u;
+        g_ir_told = ~0u;
+        g_ir_list = 0;
         pi_riff_session();
         ST(g_tx_session, s);
     }
     if (g_stats.configured && !open) pi_riff_session();
     g_stats.configured = open;
-    if (controller_step()) return 1;
+    if (controller_step() || ir_step()) return 1;
     uint32_t r = g_rx_r, w = LD(g_rx_w), start = r;
     while (r != w) {
         uint8_t b = g_rx[r++ % RX_SIZE];

@@ -36,6 +36,7 @@ mod type_mem;
 #[cfg(test)]
 mod pi_link_test;
 pub mod hw_check;
+pub mod pi_reverbs;
 pub mod block_settings;
 pub use block_settings::BlockExtras;
 use serde::{Deserialize, Serialize};
@@ -1933,6 +1934,10 @@ pub enum TonexIntent {
     PlayPiType { block: usize, model: u8, params: [u8; 4], extra: [u8; 4] },
     /// Takes the NAM pedal's capture out of a preset.
     ClearPedal(u8),
+    /// The Pi's library of reverb files: load a WAV for `block` (asking for the file first), take one out.
+    PickReverbFile { block: usize },
+    LoadReverbFile { block: usize, path: PathBuf },
+    RemoveReverbFile(u8),
     /// The Pi's output level, half dB below full scale.
     SetPiOut(u8),
     PickIrFile { slot: u8, cab_unit: u8 },
@@ -2858,6 +2863,7 @@ pub struct TonexManager {
     pub ir_prompt: Option<IrPrompt>,
     /// The MIDI controllers on the Pi's USB ports ("" = none), and what they sent since last taken.
     pi_controller: String,
+    pub pi_reverbs: pi_reverbs::PiReverbs,
     pi_controller_sent: Vec<pod_midi::Message>,
     /// The Pi was told that a control is being learned, and when.
     pi_learning: Option<Instant>,
@@ -3286,6 +3292,7 @@ impl TonexManager {
             show_knob_drawer: false,
             ir_prompt: None,
             pi_controller: String::new(),
+            pi_reverbs: Default::default(),
             pi_controller_sent: Vec::new(),
             pi_learning: None,
             live_cab_ir: [None, None],
@@ -5919,6 +5926,7 @@ impl TonexManager {
             }
         }
         self.pump_spectrum(Instant::now());
+        self.pump_reverb_upload();
         self.poll_type_switch(Instant::now());
         if self.pi_type_wait.is_some() && !self.type_switch_pending() {
             if let Some(TonexIntent::PlayPiType { block, model, params, extra }) = self.pi_type_wait.take() {
@@ -5935,6 +5943,9 @@ impl TonexManager {
                 let _ = dev.request_pi_pedal(self.active_slot);
                 if self.pi_out.is_none() {
                     let _ = dev.pi_out(None); // what it said while connecting may be gone
+                }
+                if self.pi_reverbs.list.is_empty() {
+                    let _ = dev.request_pi_irs(); // the same
                 }
             }
         }
@@ -5982,6 +5993,7 @@ impl TonexManager {
                 }
                 TonexEvent::PiFullStored(_) => {}
                 TonexEvent::PiOut(level) => self.pi_out = Some(level),
+                ev @ (TonexEvent::PiIr(_) | TonexEvent::PiIrStored { .. }) => self.reverb_event(ev),
                 TonexEvent::PiPedal { slot, name } => {
                     if slot == self.active_slot {
                         self.pedal_ready = name.is_some();
@@ -10072,6 +10084,9 @@ impl TonexManager {
                 }
                 self.status = Some(format!("Took the NAM pedal's capture out of slot {}", slot + 1));
             }
+            TonexIntent::PickReverbFile { block } => self.pick_reverb_file(block),
+            TonexIntent::LoadReverbFile { block, path } => self.load_reverb_file(block, &path),
+            TonexIntent::RemoveReverbFile(number) => self.remove_reverb_file(number),
             TonexIntent::SetPiOut(level) => {
                 let level = if level > 120 { tonex::PI_OUT_OFF } else { level };
                 self.pi_out = Some(level);
@@ -13162,6 +13177,7 @@ impl TonexManager {
         self.pedal_asked = None;
         self.pi_type_wait = None;
         self.pi_out = None;
+        self.forget_reverbs();
         self.spectrum_asked = None;
         self.spectrum_of = None;
         self.clear_fw_status();

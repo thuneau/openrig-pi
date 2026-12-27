@@ -86,6 +86,22 @@ pub fn lush_reverb(sub: u8, extra: [u8; 4]) -> Option<usize> {
     (LUSH_REVERBS.get(i)?.0 == sub).then_some(i)
 }
 
+/// A reverb from a file in the Pi's library ([`crate::pi_ir`]): a Hall, which is what a ToneX plays
+/// instead, with this as its third extra setting and the file's number as the fourth.
+pub const EXTRA_IR_REVERB: u8 = 7;
+
+/// The number of the file a reverb of type `sub` with these extra settings plays (0: none chosen yet);
+/// `None`: it is another kind of reverb.
+pub fn ir_reverb(sub: u8, extra: [u8; 4]) -> Option<u8> {
+    (sub == 0 && extra[2] == EXTRA_IR_REVERB).then_some(extra[3])
+}
+
+/// How much of the file's own decay time its Decay knob leaves.
+pub fn ir_reverb_part(knob: u8) -> f32 {
+    let d = f32::from(knob.min(127)) / 127.0;
+    0.08 + 0.92 * d * d
+}
+
 /// What its Decay knob means, in seconds (middle notes, about).
 pub fn lush_decay_secs(i: usize, knob: u8) -> f32 {
     let (from, to) = [(0.6f32, 18.0f32), (0.4, 8.0), (0.15, 2.1), (1.0, 25.0), (0.8, 18.0), (1.0, 20.0)][i];

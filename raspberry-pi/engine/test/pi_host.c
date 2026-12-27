@@ -16,6 +16,8 @@
 #include "pi_engine.h"
 #include "pi_link.h"
 #include "pi_store.h"
+#include "pi_ir.h"
+#include <sys/stat.h>
 
 #ifndef PI_HOST_SLOW
 #define PI_HOST_SLOW 250
@@ -48,6 +50,19 @@ static int rd(int f, uint32_t at, void *d, uint32_t n) { memset(d, 0, n); return
 static int wr(int f, uint32_t at, const void *d, uint32_t n) { return pwrite(g_fd[f], d, n, at) == (ssize_t)n; }
 static int sy(int f) { return fsync(g_fd[f]) == 0; }
 static void *card(void *a) { (void)a; uint32_t n = 0; for (;;) { int r = pi_store_step(); if (pi_store_saves() != n) { n = pi_store_saves(); printf("card: state %u saved\n", n); fflush(stdout); } usleep(r > 0 ? 200 : 20000); } return 0; }
+
+/* The reverbs' files, in the same folder. */
+static const char *g_dir;
+static FILE *g_new;
+static const char *irn(int n) { static char p[500]; snprintf(p, sizeof p, n ? "%s/ir%d.rir" : "%s/ir.tmp", g_dir, n); return p; }
+static uint32_t irsize(int n) { struct stat s; return stat(irn(n), &s) ? 0u : (uint32_t)s.st_size; }
+static int irread(int n, uint32_t at, void *d, uint32_t k) { int f = open(irn(n), O_RDONLY); int ok = pread(f, d, k, at) == (ssize_t)k; close(f); return ok; }
+static int irwrite(int n, uint32_t at, const void *d, uint32_t k) { (void)n; if (!at) g_new = fopen(irn(0), "w"); return fwrite(d, 1, k, g_new) == k; }
+static int irfinish(int n) { char p[500]; fclose(g_new); strcpy(p, irn(0)); return rename(p, irn(n)) == 0; }
+static int irremove(int n) { return unlink(irn(n)) == 0; }
+static void *iralloc(uint32_t n) { return aligned_alloc(64, (n + 63u) & ~63u); }
+static void *library(void *a) { (void)a; for (;;) usleep(pi_ir_step() ? 200 : 20000); return 0; }
+static void *core3(void *a) { (void)a; pi_ir_worker(); return 0; }
 
 /* PI_HOST_MIDI names a pipe that stands for a controller on the Pi's USB ports: "name <text>" plugs
  * it in ("name" unplugs), "b0 50 7f" sends a message. */
@@ -83,6 +98,11 @@ int main(int argc, char **argv) {
         pthread_t c; pthread_create(&c, 0, card, 0);
     }
     if (!pi_engine_init(pool, PI_POOL_BYTES)) { puts("engine did not start"); return 1; }
+    g_dir = argc > 3 ? argv[3] : "";
+    const pi_ir_io_t irio = { irsize, irread, irwrite, irfinish, irremove, iralloc, free, argc > 3 };
+    pi_ir_open(&irio);
+    { pthread_t c; pthread_create(&c, 0, library, 0); }
+    if (getenv("PI_HOST_CORE3")) { pthread_t c; pthread_create(&c, 0, core3, 0); }
     pthread_t t; pthread_create(&t, 0, net, 0);
     if (getenv("PI_HOST_MIDI")) { pthread_t c; pthread_create(&c, 0, controller, getenv("PI_HOST_MIDI")); }
     const long slow = getenv("PI_HOST_SLOWMO") ? atol(getenv("PI_HOST_SLOWMO")) : 1; /* for builds with checks in them */

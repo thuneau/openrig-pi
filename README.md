@@ -17,6 +17,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **A chain of up to 20 blocks** in any order: two amps, two cabs and 16 effects, in one line or split into two paths.
 - **Effects**: gates, compressors, drives, boosts, fuzz, EQs, dynamic EQ, wah and filters, pitch, chorus, flanger, phaser, rotary, tremolo, delays, reverbs, freeze, feedback, lo-fi and more. Up to two each of delay, reverb, pitch and Mod 1.
 - **Six reverbs that exist only here**: Lush Hall, Lush Plate, Lush Room, Lush Bloom, Lush Choir and Lush Sky.
+- **Reverbs from impulse responses**: load WAV files of real halls, plates and springs, up to 10 seconds in stereo. The Pi keeps up to 100 of them for all presets.
 - **Four modulation effects that exist only here**: Lush Chorus with up to eight voices, Wide Chorus, True TZF (a flanger that sweeps right through zero), and the barber pole Endless Flanger.
 - **150 presets** on the SD card, with trails between them, setlists, a looper, a tuner and tap tempo.
 - **A riff recorder**: record up to 30 seconds of dry guitar and let the Pi loop it while you turn knobs.
@@ -62,7 +63,7 @@ Later versions install from the app. It carries the matching version for the Pi:
 
 ## Not there yet
 
-Reverbs from impulse response files, effects you can load like captures, a rotary speaker and phasers of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
+Effects you can load like captures, a rotary speaker and phasers of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
 
 ## Build it yourself
 

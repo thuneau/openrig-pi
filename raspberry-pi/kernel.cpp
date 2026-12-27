@@ -99,7 +99,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.20.1"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.21.0"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -183,6 +183,7 @@ public:
 	void Run (unsigned core) override
 	{
 		if(core==2) pi_par_worker();
+		if(core==3) pi_ir_worker();
 		if(core!=1) { for(;;) asm volatile("wfe"); }
 		unsigned pos=0,seq=0;
 		// Started here because the floating-point setup belongs to this core.
@@ -244,6 +245,7 @@ private:
 };
 #include "remote.h"
 #include "store.h"
+#include "library.h"
 #include "interface.h"
 
 void Monitor::Take(const void *p,unsigned count)
@@ -451,6 +453,7 @@ TShutdownMode CKernel::Run ()
 	return SelfTest(&m_Logger,&m_Scheduler);
 #endif
 	if(Card::open) new Card::Task;
+	new Library::Task;
 	silence=new Silence;
 	Attach(&m_Logger);
 	m_Logger.SetNewTarget(nullptr);
@@ -511,7 +514,9 @@ TShutdownMode CKernel::Run ()
 			item.Format("%c %s [%c]  ",keys[i],fx[i],c&(1u<<i)?'X':'-');
 			line[i/4].Append(item);
 		}
-		static unsigned lastJobs=0;
+		static unsigned lastJobs=0,lastTail=0; // core 3, in tenths of a percent like the load
+		const unsigned tailNow=pi_ir_busy(),tail=n?(tailNow-lastTail)*(1000/PI_BLOCK_US)/n:0;
+		lastTail=tailNow;
 		const unsigned jobs=pi_par_jobs();
 		const bool shared=jobs!=lastJobs;
 		lastJobs=jobs;
@@ -519,11 +524,11 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u}",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
-			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US);
+			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()));
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;

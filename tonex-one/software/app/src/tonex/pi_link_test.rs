@@ -720,3 +720,103 @@ fn a_lush_chorus_is_kept() {
     }
     println!("kept");
 }
+
+/// A reverb from a WAV: sent, played, kept with the preset and on the card, chosen again by a new app, removed.
+/// `OPENRIG_PI_IRS` is a folder with WAVs; the first three are used.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_reverb_file_is_kept() {
+    use pod_midi::tonex_models::ir_reverb;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let dir = std::env::var("OPENRIG_PI_IRS").unwrap();
+    let mut wavs: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+    wavs.sort();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    assert!(m.has_pi_irs() && m.pi_reverbs.list.is_empty());
+    let slot = m.active_slot;
+    m.apply(TonexIntent::SetFxEnable { block: FX_REVERB, enabled: true });
+    m.apply(super::pi_reverbs::ir_reverb_intent(FX_REVERB, 0, 64));
+    assert!(run(&mut m, 3.0, |m| m.ir_reverb(FX_REVERB) == Some(0)));
+    for (k, wav) in wavs.iter().take(3).enumerate() {
+        let t = Instant::now();
+        m.apply(TonexIntent::LoadReverbFile { block: FX_REVERB, path: wav.clone() });
+        assert!(m.error.is_none() && m.pi_reverbs.progress().is_some(), "{:?}", m.error);
+        let ok = run(&mut m, 40.0, |m| m.pi_reverbs.progress().is_none() && m.pi_reverbs.list.len() == k + 1);
+        assert!(ok, "{:?} {:?} {:?} {:?}", m.status, m.error, m.pi_reverbs.progress(), m.pi_reverbs.list);
+        println!("{} in {:.1} s: {:?}", wav.display(), t.elapsed().as_secs_f32(), m.pi_reverbs.list[k]);
+        assert_eq!(m.ir_reverb(FX_REVERB), Some(k as u8 + 1), "the new one plays");
+        run(&mut m, 2.0, |_| false);
+    }
+    m.apply(TonexIntent::LoadReverbFile { block: FX_REVERB, path: wavs[1].clone() });
+    assert!(run(&mut m, 40.0, |m| m.pi_reverbs.progress().is_none()));
+    run(&mut m, 1.0, |_| false);
+    assert_eq!((m.pi_reverbs.list.len(), m.ir_reverb(FX_REVERB)), (3, Some(2)), "the same file again keeps its number");
+    m.apply(TonexIntent::SetFxParam { block: FX_REVERB, pidx: 0, value: 90 });
+    m.apply(TonexIntent::SaveSlot(slot));
+    assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)));
+    assert_eq!(m.presets_with_ir_reverb(2), 1);
+    m.apply(TonexIntent::RemoveReverbFile(3));
+    assert!(run(&mut m, 5.0, |m| m.pi_reverbs.list.len() == 2), "{:?}", m.error);
+    let names: Vec<_> = m.pi_reverbs.list.clone();
+    let other = u8::from(slot == 0);
+    m.apply(TonexIntent::SelectSlot(other));
+    run(&mut m, 2.0, |_| false);
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 2.0, |_| false);
+    assert_eq!((m.ir_reverb(FX_REVERB), m.fx[FX_REVERB].p[0], m.is_slot_dirty(slot)), (Some(2), 90, false));
+    drop(m);
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 8.0, |m| m.is_connected() && m.pi_reverbs.list.len() == 2), "a new app sees the library");
+    assert_eq!(m.pi_reverbs.list, names);
+    // A computer that doesn't know the preset asks first ("Save Pi to PC").
+    m.apply(TonexIntent::PullSlotFromPedal(slot));
+    assert!(run(&mut m, 5.0, |m| ir_reverb(0, m.v16_extras.fx_ext_p[FX_REVERB]) == Some(2)));
+}
+
+/// Reverb files loaded and removed again and again, with other work going on.
+#[test]
+#[ignore = "needs a running pi_host"]
+fn every_reverb_file_arrives() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    let dir = std::env::var("OPENRIG_PI_IRS").unwrap();
+    let turns: usize = std::env::var("OPENRIG_PI_TURNS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let mut wavs: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    wavs.sort();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 2.0, |_| false);
+    m.apply(TonexIntent::SetFxEnable { block: FX_REVERB, enabled: true });
+    m.apply(super::pi_reverbs::ir_reverb_intent(FX_REVERB, 0, 64));
+    run(&mut m, 1.0, |_| false);
+    for turn in 0..turns {
+        let t = Instant::now();
+        m.error = None;
+        m.apply(TonexIntent::LoadReverbFile { block: FX_REVERB, path: wavs[turn * 7 % wavs.len()].clone() });
+        run(&mut m, 0.02 * (turn % 9) as f64, |_| false);
+        if turn % 3 == 0 {
+            m.apply(TonexIntent::SelectSlot((turn % 4) as u8));
+        }
+        m.apply(TonexIntent::SetFxParam { block: FX_REVERB, pidx: 0, value: (turn % 128) as u8 });
+        let ok = run(&mut m, 25.0, |m| m.pi_reverbs.progress().is_none());
+        assert!(ok && m.error.is_none(), "turn {turn}: {:?} {:?} {:?} after {:?}", m.status, m.error, m.pi_reverbs.progress(), t.elapsed());
+        if turn % 5 == 4 {
+            let n = m.pi_reverbs.list.first().map_or(1, |i| i.number);
+            m.apply(TonexIntent::RemoveReverbFile(n));
+            assert!(run(&mut m, 10.0, |m| m.pi_reverbs.name(n).is_none()), "turn {turn}: removed {:?}", m.error);
+        }
+    }
+    println!("{turns} files, {} there", m.pi_reverbs.list.len());
+}

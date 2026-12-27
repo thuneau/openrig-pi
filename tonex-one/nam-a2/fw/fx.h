@@ -446,6 +446,7 @@ void fx_reverb_set_ext_p(int inst, uint8_t mod_cc, uint8_t drip_cc);
  * Shimmer and Shimmer Plate plays the Pi's Lush Hall, Plate, Room, Bloom, Choir or Sky (fx_lush.h). drip_cc
  * is their pre-delay, own_cc the type's own knob. A pedal plays the type itself. */
 void fx_reverb_set_alg(int inst, uint8_t alg, uint8_t own_cc);
+#define FX_REV_ALG_IR 7u /* on type Hall: the file own_cc of the library plays (pi_ir.h) */
 #endif
 void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en);
 int  fx_delay_has_tail(int inst);

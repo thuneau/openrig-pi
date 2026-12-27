@@ -2,6 +2,11 @@
 
 The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
 
+## v0.21.0, not published yet
+
+- IR Reverb, a new type in the reverb block: plays impulse responses from WAV files, up to 10 seconds in stereo, with Decay, High cut, Low cut, Width and Pre-delay. The Pi keeps up to 100 files for all presets. The long part of the reverb runs on a processor core of its own.
+- Lush Chorus: the Voices slider stands on whole voices only.
+
 ## v0.20.1, 2026-12-27
 
 - Four modulation effects of the Pi's own, in the Modulation 1 section:

@@ -249,12 +249,16 @@ typedef struct {
     uint8_t       alg, own_cc; /* preserved across rev_clear_inst, like mod_cc */
     uint8_t       lush;         /* the lush reverb set up in g_lush now, 0 = none */
     float         lush_in;      /* input into it, 0..1 */
+    uint8_t       ir;           /* pi_ir.h plays, since its last reset */
+    uint32_t      ir_rings;     /* blocks it may still ring */
+    float         hi_cut[2], lo_cut[2];
 #endif
 } rev_inst_t;
 static rev_inst_t g_rev[FX_TIME_INSTANCES];
 #ifdef OPENRIG_PI
 #include "fx_lush.h"
 #include "fx_sweep.h"
+#include "pi_ir.h"
 static uint8_t *g_sweep; /* one for each block */
 static uint8_t g_sweep_kind[FX_ASSIGNABLE_SLOTS];
 static float g_sweep_mix[FX_ASSIGNABLE_SLOTS][2];
@@ -3649,6 +3653,59 @@ static inline __attribute__((always_inline)) void rev_clear_dry_step(rev_inst_t 
 #ifdef OPENRIG_PI
 /* p0 Decay, p1 Damping, p2 Mix, p3 Width; the extra settings are Modulation, Pre-delay and
  * Bass decay (Bloom: Swell, Choir: Vowel), 0 = the reverb's own. Sky's p3 is Shimmer, at full width. Returns 0 when this block isn't a lush reverb. */
+/* The reverb of a file in the Pi's library: own_cc is its number. p0 Decay (127 = as recorded), p1 High cut
+ * (127 = open), p2 Mix, p3 Width; mod_cc Low cut (0 = open), drip_cc Pre-delay. It is stored as a Hall. */
+static int rev_ir_block(int inst, rev_inst_t *R, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en) {
+    if (R->alg != FX_REV_ALG_IR || fx_sub_model(b->model) != 0u) { R->ir = 0u; return 0; }
+    R->lush = 0u; /* going back to one starts it anew */
+    if (!R->ir) {
+        pi_ir_reset(inst);
+        R->ir = 1u;
+        R->ir_rings = 0u;
+        R->mix_slew = 0.0f;
+        R->lo_cut[0] = R->lo_cut[1] = R->hi_cut[0] = R->hi_cut[1] = 0.0f;
+    }
+    float in_l[DSP_BLOCK_SIZE], in_r[DSP_BLOCK_SIZE], wl[DSP_BLOCK_SIZE], wr[DSP_BLOCK_SIZE];
+    float in_pk = 0.0f, ins = R->lush_in;
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        ins += input_en ? 1.0f / 240.0f : -1.0f / 240.0f; /* 5 ms */
+        if (ins > 1.0f) ins = 1.0f; else if (ins < 0.0f) ins = 0.0f;
+        const float g = 0.5f * sw_fade_shape(ins);
+        in_l[i] = g * l[i];
+        in_r[i] = g * r[i];
+        const float a = f_abs(in_l[i]), c = f_abs(in_r[i]);
+        if (a > in_pk) in_pk = a;
+        if (c > in_pk) in_pk = c;
+    }
+    R->lush_in = ins;
+    const uint32_t rings = pi_ir_process(inst, in_l, in_r, wl, wr, DSP_BLOCK_SIZE, R->own_cc, (float)b->p[0] * (1.0f / 127.0f),
+                                         R->drip_cc ? (uint32_t)(R->drip_cc - 1u) * 12000u / 126u : 0u);
+    /* High cut 1 to 20 kHz, low cut 20 to 600 Hz: one pole each, as 1 - e^-w */
+    const float hz = 1000.0f * fast_exp2((float)b->p[1] * (4.3219f / 127.0f)), w = hz * (6.2831853f / 48000.0f);
+    const float hi = b->p[1] >= 127u ? 1.0f : w / (1.0f + w);
+    const float lo = R->mod_cc > 1u ? 20.0f * fast_exp2((float)(R->mod_cc - 1u) * (4.9069f / 126.0f)) * (6.2831853f / 48000.0f) : 0.0f;
+    float mix_tgt, dry_cut_tgt, mix = R->mix_slew;
+    rev_mix_params(b->p[2], input_en, &mix_tgt, &dry_cut_tgt);
+    const float width = (float)b->p[3] * (1.0f / 127.0f);
+    for (int i = 0; i < DSP_BLOCK_SIZE; i++) {
+        mix += 0.008f * (mix_tgt - mix);
+        R->hi_cut[0] += hi * (wl[i] - R->hi_cut[0]);
+        R->hi_cut[1] += hi * (wr[i] - R->hi_cut[1]);
+        R->lo_cut[0] += lo * (R->hi_cut[0] - R->lo_cut[0]);
+        R->lo_cut[1] += lo * (R->hi_cut[1] - R->lo_cut[1]);
+        const float w1 = mix * (0.5f * width + 0.5f), w2 = mix * (0.5f * (1.0f - width));
+        const float yl = R->hi_cut[0] - (lo > 0.0f ? R->lo_cut[0] : 0.0f), yr = R->hi_cut[1] - (lo > 0.0f ? R->lo_cut[1] : 0.0f);
+        wl[i] = yl * w1 + yr * w2;
+        wr[i] = yr * w1 + yl * w2;
+    }
+    R->mix_slew = mix;
+    /* A response may start quietly or hold a pause, so what counts is when something last went in. */
+    if (in_pk > 0.0001f * g_time_lvl) R->ir_rings = rings / DSP_BLOCK_SIZE + 1u;
+    else if (R->ir_rings) R->ir_rings--;
+    rev_finish(R, l, r, wl, wr, in_pk, input_en, dry_cut_tgt);
+    if (R->drain_blocks && R->drain_blocks < R->ir_rings) R->drain_blocks = R->ir_rings;
+    return 1;
+}
 static int rev_lush_block(int inst, rev_inst_t *R, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en) {
     static const uint8_t TYPE_OF[LUSH_TYPES] = { 0u, 5u, 3u, 6u, 4u, 7u }; /* Hall, Studio Plate, Studio Room, Cloud, Ambient Shimmer, Shimmer Plate */
     const uint8_t type = (R->alg >= 1u && R->alg <= LUSH_TYPES && fx_sub_model(b->model) == TYPE_OF[R->alg - 1u] && g_lush[inst]) ? R->alg : 0u;
@@ -3735,6 +3792,7 @@ void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLO
     }
 
 #ifdef OPENRIG_PI
+    if (rev_ir_block(inst & (FX_TIME_INSTANCES - 1), R, l, r, b, input_en)) return;
     if (rev_lush_block(inst & (FX_TIME_INSTANCES - 1), R, l, r, b, input_en)) return;
 #endif
     uint8_t mode = fx_sub_model(b->model);

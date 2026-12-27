@@ -279,6 +279,7 @@ fn unified_reverb_picker(
     // ordinary one takes that setting away.
     let extra = tonex.v16_extras.fx_ext_p[blk];
     let lush = (eff_blk == FX_REVERB).then(|| tm::lush_reverb(sub_m, extra)).flatten();
+    let file = tonex.ir_reverb(blk);
     if crate::window_pedal::is_pi() {
         ui.horizontal_wrapped(|ui| {
             inline_label(ui, RichText::new("Lush (Pi):").size(11.5).color(theme::MUTED));
@@ -295,7 +296,19 @@ fn unified_reverb_picker(
                 chip_value(ui, &mut now, i, *name, theme::CYAN)
                     .on_hover_text(format!("{}. On a ToneX this preset plays {} instead.", WHAT[i], tm::REVERB_MODELS[*sub as usize]));
             }
-            if now != usize::MAX && Some(now) != lush {
+            if tonex.has_pi_irs() || file.is_some() {
+                let tip = "Plays an impulse response from a WAV file: a real hall, plate or spring, or anything else. On a ToneX this preset plays the ordinary Hall instead.";
+                if openrig_core::widgets::choice_chip(ui, file.is_some(), "IR Reverb", theme::CYAN).on_hover_text(tip).clicked() && file.is_none() {
+                    let first = tonex.pi_reverbs.list.first().map_or(0, |i| i.number);
+                    out.push(Intent::Tonex(crate::tonex::pi_reverbs::ir_reverb_intent(blk, first, tonex.fx[blk].p[2])));
+                }
+            }
+            if file.is_some() && now != usize::MAX {
+                // A file's Decay and High cut mean "as recorded" at 100 %: too much for the others.
+                let model = fx_encode_model(blk, FX_REVERB, tm::LUSH_REVERBS[now].0);
+                let mix = tonex.fx[blk].p[2];
+                out.push(Intent::Tonex(TonexIntent::PlayPiType { block: blk, model, params: [64, 64, mix, 127], extra: [0, 0, now as u8 + 1, 0] }));
+            } else if now != usize::MAX && Some(now) != lush {
                 let model = fx_encode_model(blk, FX_REVERB, tm::LUSH_REVERBS[now].0);
                 out.push(Intent::Tonex(TonexIntent::SetFxModel { block: blk, model }));
                 // Between lush types movement and pre-delay stay; a spring's Drip isn't a pre-delay.
@@ -305,10 +318,18 @@ fn unified_reverb_picker(
         });
     }
     let before = out.len();
-    if lush.is_some() {
+    if lush.is_some() || file.is_some() {
         draw_group_as(ui, "Classic & Studio:", FX_REVERB, &classic, u8::MAX, out);
     } else {
         draw_group(ui, "Classic & Studio:", FX_REVERB, &classic, out);
+    }
+    if file.is_some() {
+        let mix = tonex.fx[blk].p[2];
+        for i in &mut out[before..] {
+            if let Intent::Tonex(TonexIntent::SetFxModel { block, model }) = *i {
+                *i = Intent::Tonex(TonexIntent::PlayPiType { block, model, params: [64, 64, mix, 127], extra: [0; 4] });
+            }
+        }
     }
     if lush.is_some() && out[before..].iter().any(|i| matches!(i, Intent::Tonex(TonexIntent::SetFxModel { .. }))) {
         out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [extra[0], 0, 0, 0] }));
@@ -5604,6 +5625,9 @@ pub(super) fn block_subtitle(tonex: &TonexManager, blk: usize) -> String {
             pod_midi::tonex::DELAY_REVERSE => "Reverse Delay".into(),
             _ => "Tape Delay".into(),
         },
+        FX_REVERB if tonex.ir_reverb(blk).is_some() => {
+            tonex.ir_reverb(blk).and_then(|n| tonex.pi_reverbs.name(n)).unwrap_or("IR Reverb").into()
+        }
         FX_REVERB if tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]).is_some() => {
             tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]).map_or("", |i| tm::LUSH_REVERBS[i].1).into()
         }
@@ -7492,7 +7516,11 @@ fn block_inspector_card(
                 }
                 FX_REVERB => {
                     unified_reverb_picker(ui, tonex, blk, eff_blk, sub_m, out);
+                    let file = tonex.ir_reverb(blk);
                     let lush = tm::lush_reverb(sub_m, tonex.v16_extras.fx_ext_p[blk]);
+                    if let Some(number) = file {
+                        show_ir_reverb(ui, tonex, blk, number, fb.p, out);
+                    } else {
                     match lush {
                         Some(i) => fx_slider(ui, blk, 0, "Decay", fb.p[0], |v| format!("{:.1} s", tm::lush_decay_secs(i, v)), out),
                         None => fx_slider(ui, blk, 0, "Decay", fb.p[0], pct_fmt, out),
@@ -7569,6 +7597,7 @@ fn block_inspector_card(
                             out,
                         );
                     }
+                    }
                     let mut tone = tonex.fx_tone;
                     let prev_tone = tone;
                     if sub_m == 7 && !tonex.shimmer_plate_supported() {
@@ -7579,7 +7608,10 @@ fn block_inspector_card(
                         shimmer_interval_row(ui, ("rev_interval", blk), &mut tone, saved_iv);
                     }
                     let saved = unsaved::saved_fx_tone(ui.ctx()).map(|t| [t.rev_lo_cc, t.rev_hi_cc]);
-                    wet_cuts_row(ui, ("rev_cuts", blk), &mut tone.rev_lo_cc, &mut tone.rev_hi_cc, saved);
+                    // A file reverb has cuts of its own: the preset's show only when they do something.
+                    if file.is_none() || tone.rev_lo_cc != 0 || tone.rev_hi_cc < 127 {
+                        wet_cuts_row(ui, ("rev_cuts", blk), &mut tone.rev_lo_cc, &mut tone.rev_hi_cc, saved);
+                    }
                     if tone != prev_tone {
                         out.push(Intent::Tonex(TonexIntent::SetFxTone(tone)));
                     }
@@ -9019,7 +9051,14 @@ fn show_pi_mod(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, i: usize, p:
     let between = |lo: f32, hi: f32| move |v: u8| lo + f32::from(v.max(1) - 1) * (hi - lo) / 126.0;
     match i {
         0 => {
+            let before = out.len();
             v16_ext_p_slider(ui, tonex, blk, 1, "Voices", "How many voices, 2 to 8", 127, move |v| format!("{:.0}", between(2.0, 8.0)(v)), out);
+            // The handle stands on whole voices only.
+            for i in &mut out[before..] {
+                if let Intent::Tonex(TonexIntent::SetV16FxExtP { params, .. }) = i {
+                    params[1] = 1 + (params[1].max(1) - 1 + 10) / 21 * 21;
+                }
+            }
             v16_ext_p_slider(ui, tonex, blk, 3, "Spacing", "How far the voices lie apart in time: close is a chorus, far is a crowd", 41, move |v| format!("{:.0} ms", between(2.0, 40.0)(v)), out);
         }
         1 => v16_ext_p_slider(ui, tonex, blk, 1, "Delay", "How late the effect comes: more is wider and less tight", 20, move |v| format!("{:.1} ms", between(0.0, 20.0)(v)), out),
@@ -9043,6 +9082,61 @@ fn show_pi_mod(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, i: usize, p:
             });
         }
     }
+}
+
+/// A reverb from a file of the Pi's library.
+fn show_ir_reverb(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, number: u8, p: [u8; 4], out: &mut Vec<Intent>) {
+    let lib = &tonex.pi_reverbs;
+    let extra = tonex.v16_extras.fx_ext_p[blk];
+    ui.horizontal_wrapped(|ui| {
+        inline_label(ui, RichText::new("File:").size(12.0).color(theme::MUTED));
+        let text = match lib.name(number) {
+            Some(n) => n.to_string(),
+            None if number == 0 => "Choose one".into(),
+            None => format!("Number {number}: not on this Pi"),
+        };
+        egui::ComboBox::from_id_salt(("ir_reverb", blk)).selected_text(text).width(260.0).height(420.0).show_ui(ui, |ui| {
+            for i in &lib.list {
+                let sides = if i.channels == 2 { "stereo" } else { "mono" };
+                if ui.selectable_label(i.number == number, format!("{}  ·  {:.1} s {sides}", i.name, i.seconds)).clicked() && i.number != number {
+                    out.push(Intent::Tonex(TonexIntent::SetV16FxExtP { block: blk, params: [extra[0], extra[1], extra[2], i.number] }));
+                }
+            }
+            if lib.list.is_empty() {
+                ui.label(RichText::new("The Pi has no reverb files yet").size(11.5).color(theme::MUTED));
+            }
+        });
+        if ui.add_enabled(lib.progress().is_none(), egui::Button::new("Load WAV…")).on_hover_text("Copies an impulse response to the Pi, up to 10 seconds long. All presets can use it").clicked() {
+            out.push(Intent::Tonex(TonexIntent::PickReverbFile { block: blk }));
+        }
+        if let Some(name) = lib.name(number) {
+            ui.menu_button("Remove…", |ui| {
+                let used = tonex.presets_with_ir_reverb(number);
+                if used > 0 {
+                    ui.label(RichText::new(format!("{used} saved preset{} of this setlist use{} it", if used == 1 { "" } else { "s" }, if used == 1 { "s" } else { "" })).size(11.5).color(theme::WARN));
+                }
+                if ui.button(format!("Take \"{name}\" off the Pi")).clicked() {
+                    out.push(Intent::Tonex(TonexIntent::RemoveReverbFile(number)));
+                    ui.close_menu();
+                }
+            });
+        }
+    });
+    if let Some((part, name)) = lib.progress() {
+        ui.add(egui::ProgressBar::new(part).desired_width(360.0).text(if part < 1.0 { format!("Sending \"{name}\"") } else { format!("The Pi stores \"{name}\"") }));
+    } else if number == 0 || lib.name(number).is_none() {
+        ui.label(RichText::new("No file: the block passes your signal through").size(11.0).color(theme::MUTED));
+    }
+    fx_slider(ui, blk, 0, "Decay", p[0], |v| if v >= 127 { "As recorded".into() } else { format!("{:.0} %", tm::ir_reverb_part(v) * 100.0) }, out);
+    fx_slider(ui, blk, 1, "High cut", p[1], |v| if v >= 127 { "Open".into() } else { hz_fmt(1000.0 * (4.3219 * f32::from(v) / 127.0).exp2()) }, out);
+    fx_slider(ui, blk, 2, "Mix", p[2], pct_fmt, out);
+    fx_slider(ui, blk, 3, "Stereo Width", p[3], pct_fmt, out);
+    v148_ext_p_slider(ui, tonex, blk, 1, "Pre-delay", "How long after the note the reverb begins", 0, |v| if v <= 1 { "Off".into() } else { format!("{:.0} ms", f32::from(v - 1) * 250.0 / 126.0) }, out);
+    v148_ext_p_slider(ui, tonex, blk, 0, "Low cut", "Takes the lows out of the reverb, not out of your guitar", 0, |v| if v <= 1 { "Off".into() } else { hz_fmt(20.0 * (4.9069 * f32::from(v - 1) / 126.0).exp2()) }, out);
+}
+
+fn hz_fmt(hz: f32) -> String {
+    if hz < 995.0 { format!("{hz:.0} Hz") } else { format!("{:.1} kHz", hz / 1000.0) }
 }
 
 fn show_nam_pedal(ui: &mut egui::Ui, tonex: &TonexManager, blk: usize, slot: u8, p: [u8; 4], out: &mut Vec<Intent>) {

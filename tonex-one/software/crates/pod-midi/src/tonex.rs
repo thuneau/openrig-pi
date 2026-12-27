@@ -3103,6 +3103,10 @@ pub enum TonexEvent {
     PiBlocks(u8, u8),
     /// The capture a preset on the Pi holds for its NAM pedal, by name (`None`: it has none).
     PiPedal { slot: u8, name: Option<String> },
+    /// One of the Pi's reverb files. `None` ends the list: what wasn't in it isn't there.
+    PiIr(Option<crate::pi_ir::PiIrInfo>),
+    /// The Pi stored or removed a file: 0 done, 1 no room, 2 it has no card to keep it, 3 damaged, 4 busy.
+    PiIrStored { number: u8, result: u8 },
     /// The Pi's output level, half dB below full scale ([`PI_OUT_OFF`]: silent).
     PiOut(u8),
     /// The firmware's board check ([`TonexMidi::request_board_check`], Firmware v1.3.74+): its own
@@ -4005,6 +4009,49 @@ impl TonexMidi {
     /// A Pi from v0.20 on: [`crate::tonex_models::PI_MODS`].
     pub fn has_pi_mods(&self) -> bool {
         self.is_pi && self.pi_flags & 0x10 != 0
+    }
+
+    /// A Pi from v0.21 on: reverbs from files ([`crate::pi_ir`]).
+    pub fn has_pi_irs(&self) -> bool {
+        self.is_pi && self.pi_flags & 0x20 != 0
+    }
+
+    /// Sends `messages` messages (252 bytes each) of a file for the Pi's library and returns how much of it is out by now. The last
+    /// piece also says what to do with it: keep it as `number` ([`TonexEvent::PiIrStored`]).
+    pub fn send_pi_ir(&mut self, number: u8, ir: &crate::pi_ir::PiIr, from: usize, messages: usize) -> Result<usize> {
+        const RAW: usize = 252;
+        let to = (from + messages * RAW).min(ir.bytes.len());
+        for (i, chunk) in ir.bytes[from..to].chunks(RAW).enumerate() {
+            let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 12];
+            push_u28(from + i * RAW, &mut m);
+            pack_7bit_into(chunk, &mut m);
+            m.push(0xF7);
+            self.output.send(&m)?;
+        }
+        if to == ir.bytes.len() {
+            let mut m = vec![0xF0, 0x7D, 0x4E, 0x32, 0x5D, 13, number];
+            push_u28(ir.bytes.len(), &mut m);
+            m.extend((0..5).map(|i| ((ir.crc >> (7 * i)) & 0x7F) as u8));
+            m.push(0xF7);
+            self.output.send(&m)?;
+        }
+        self.output.barrier()?;
+        Ok(to)
+    }
+
+    /// Asks for the list of the Pi's reverb files ([`TonexEvent::PiIr`]).
+    pub fn request_pi_irs(&mut self) -> Result<()> {
+        if !self.has_pi_irs() {
+            return Ok(());
+        }
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 14, 0xF7])
+    }
+
+    pub fn remove_pi_ir(&mut self, number: u8) -> Result<()> {
+        if !self.has_pi_irs() {
+            return Ok(());
+        }
+        self.output.send(&[0xF0, 0x7D, 0x4E, 0x32, 0x5D, 15, number, 0xF7])
     }
 
     /// Asks which capture `slot` holds for the NAM pedal (answered by [`TonexEvent::PiPedal`]).
@@ -6130,6 +6177,16 @@ pub fn parse_incoming(bytes: &[u8]) -> Option<TonexEvent> {
                 let name = String::from_utf8_lossy(&bytes[9..bytes.len() - 1]).trim().to_string();
                 return Some(TonexEvent::PiPedal { slot: bytes[6] | (bytes[7] << 7), name: (bytes[8] != 0).then_some(name) });
             }
+            0x5D if bytes.len() == 9 && bytes[5] == 13 => return Some(TonexEvent::PiIrStored { number: bytes[6], result: bytes[7] }),
+            0x5D if bytes.len() == 8 && bytes[5] == 14 => return Some(TonexEvent::PiIr(None)),
+            0x5D if bytes.len() > 11 && bytes[5] == 14 => {
+                return Some(TonexEvent::PiIr(Some(crate::pi_ir::PiIrInfo {
+                    number: bytes[6],
+                    seconds: (u16::from(bytes[7]) | (u16::from(bytes[8]) << 7)) as f32 / 10.0,
+                    channels: bytes[9],
+                    name: String::from_utf8_lossy(&bytes[10..bytes.len() - 1]).trim().to_string(),
+                })));
+            }
             0x5D if bytes.len() == 8 && bytes[5] == 11 => return Some(TonexEvent::PiOut(bytes[6])),
             0x5D if bytes.len() >= 8 && bytes[5] == 2 => return Some(TonexEvent::PiFullStored(bytes[6])),
             0x5D if bytes.len() == 10 && bytes[5] == 4 => {
@@ -6844,7 +6901,7 @@ impl ExtractedNam {
 }
 
 /// CRC-32 (IEEE), as the Pi names a Full capture by.
-fn full_crc32(d: &[u8]) -> u32 {
+pub(crate) fn full_crc32(d: &[u8]) -> u32 {
     !d.iter().fold(0xFFFF_FFFFu32, |s, &b| (0..8).fold(s ^ b as u32, |s, _| (s >> 1) ^ (0xEDB8_8320 & (s & 1).wrapping_neg())))
 }
 
