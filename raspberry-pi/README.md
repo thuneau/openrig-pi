@@ -9,9 +9,9 @@ The ToneX pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) run
 | 0 | USB, screen, network, SD card |
 | 1 | The engine, in blocks of 24 samples (0.5 ms). Between blocks: messages, preset changes |
 | 2 | The second of two captures that play side by side, within the same block (`engine/pi_par.h`) |
-| 3 | Nothing yet |
+| 3 | The long part of a reverb from an impulse response (`engine/pi_ir.c`) |
 
-Measured on a Pi 4B with an RME Babyface Pro: two A2-Full captures in series and Lush Sky, 37.3 % of core 1, slowest block 297 of 500 us, no dropouts.
+Measured on a Pi 4B with an RME Babyface Pro: two A2-Full captures in series and Lush Sky, 37.3 % of core 1, slowest block 297 of 500 us, no dropouts. That was at 1.5 GHz. `arm_boost=1` in `config.txt` and `tryboot.txt` lets boards with the newer power supply (revision 1.4 on) run at 1.8 GHz; `board` and `mhz` in `/status.json` tell. The clock stays at its highest, except from 77 °C until the Pi has cooled down to 68 °C.
 
 ## The chain
 
@@ -99,6 +99,10 @@ A `country=` line is needed. `#name=` repeats the network's name for the screen.
 
 The app finds the Pi by itself: it sends `OPENRIG?` to everyone on UDP port 5504 and the Pi answers.
 
+## When the connection drops
+
+The app keeps edits that aren't saved yet and plays them again once the Pi is back. A pedal on USB starts from its saved presets instead. Test: `an_effect_survives_a_bad_line`.
+
 ## Pairing and updates
 
 Port 80 takes signed commands (`remote.h`; Ed25519, [Monocypher](https://monocypher.org)). `GET /challenge` returns a 32-character nonce; `POST /rig` takes one multipart part with the signature, the nonce, one byte for the command and its data. The Pi obeys up to four paired apps (`owners.key` on the card). To pair, the app signs the code on the Pi's screen; the code itself isn't sent, and works for one try. A build with `owner.h` also obeys that key, for `rig.cjs`. Answers are not signed, and sounds (port 5504) need no pairing.
@@ -112,6 +116,8 @@ An update is written to `rigtest.img`, read back and compared, and started once 
 ## The NAM pedal
 
 A third capture in a preset, played by a Drive block (`run_ped` in `dsp.c`). In presets and messages it is the first Drive type, TS808, with `1` as the block's third extra setting: a pedal ignores that and plays the TS808. It loads like the amps' captures, as unit 2 (`13 <preset> 02`), and `5D 09` and `5D 0A` ask for it and take it out. It has two engines of its own, so the next preset's capture is warm before the fade, whatever the amps do. On the card, its place and checksum are in bytes that were free; a version that doesn't know them may use the capture's place for something else, and the checksum tells. Test: `engine/test/ped_test.c`, and `a_nam_pedal_is_kept` in the app.
+
+Three A2-Full captures and a reverb from an impulse response together were late now and then, even at 1.8 GHz (543 of 500 us). So the app sets the pedal to A2-Lite when both amps are full and such a reverb is in the chain (`hold_nam_pedal_lite`). Only the app does this: the Pi plays a preset as it was saved.
 
 ## Output level
 

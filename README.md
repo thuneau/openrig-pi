@@ -25,7 +25,7 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
 - **Cable or WiFi.** The app finds the Pi by itself, installs updates over the network, and can go back to the version before.
 
-How much it can carry: two A2-Full amps, an A2-Full pedal and Lush Sky use 45 % of the time there is for each block on a Pi 4B, with no dropouts.
+How much it can carry: two A2-Full amps, an A2-Full pedal and Lush Sky play without dropouts on a Pi 4B. With a reverb from an impulse response the pedal plays A2-Lite instead; the app sees to that. Boards from revision 1.4 on run at 1.8 GHz, which gives heavy presets more room.
 
 ## What you need
 
@@ -50,6 +50,8 @@ Get the two files from [Releases](https://github.com/thuneau/openrig-pi/releases
 4. Start the app. Windows may warn you, because the app isn't signed: **More info**, then **Run anyway**. The app looks for the Pi. If it doesn't find it, type the address from the Pi's screen.
 5. Press **Pi** at the top, then **Show the code**, and type the code from the Pi's screen. That pairs this computer. After that you can choose the guitar input, the outputs and the latency there, and set up WiFi.
 6. A new Pi starts in bypass, so you hear the dry guitar. Click **Bypass: ON** above the chain to hear the preset.
+
+**To load an effect** such as `Stage-Phaser.rfx` from the release, choose **Load effect…** in a Modulation 1 block. For your own reverbs, choose **IR Reverb** in a reverb block and load a WAV file.
 
 Later versions install from the app. It carries the matching version for the Pi: press **Pi**, then **Update to v…**. The new version starts as a trial. If it's good, press **Keep this version**. If not, switch the Pi off and on, and the old one is back.
 
