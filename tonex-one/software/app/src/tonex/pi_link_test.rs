@@ -914,6 +914,51 @@ fn effects_are_installed() {
     println!("effects installed");
 }
 
+/// The same over a line that stalls or breaks while the effect is on its way: it still ends up playing.
+#[test]
+#[ignore = "needs the emulated Pi behind a bad line"]
+fn an_effect_survives_a_bad_line() {
+    use pod_midi::pi_admin as admin;
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 8.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 3.0, |_| false);
+    let host = addr.split(':').next().unwrap();
+    let key = crate::pi_menu::owner_key().unwrap();
+    admin::show_code(host).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let text = String::from_utf8_lossy(&std::fs::read(std::env::var("OPENRIG_PI_LOG").unwrap()).unwrap()).into_owned();
+    let code = text.rsplit("code [").map(|t| t[..6].to_string()).find(|c| c.bytes().all(|b| b.is_ascii_digit())).unwrap();
+    admin::pair(host, &key, &code).unwrap();
+    // Another type plays there, as the user had it.
+    m.apply(TonexIntent::SetFxModel { block: FX_MOD, model: pod_midi::tonex::fx_encode_model(FX_MOD, FX_MOD, 2) });
+    m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled: true });
+    run(&mut m, 2.0, |_| false);
+    let before = m.fx[FX_MOD].model;
+    m.apply(TonexIntent::ReadEffectFile { block: FX_MOD, path: PathBuf::from(std::env::var("OPENRIG_PI_FX").unwrap()).join("phaser.rfx") });
+    m.apply(TonexIntent::InstallEffect(true));
+    let t = Instant::now();
+    let mut last = String::new();
+    while t.elapsed() < Duration::from_secs(45) {
+        run(&mut m, 0.05, |_| false);
+        let now = format!("connected {} busy {:?} listed {} model {} loaded {:?} status {:?} failed {:?}", m.is_connected(), m.pi_effects.busy(), m.pi_effects.list.len(), m.fx[FX_MOD].model, m.loaded_effect(FX_MOD), m.status, m.pi_effects.failed);
+        if now != last {
+            println!("{:5.2} {now}", t.elapsed().as_secs_f32());
+            last = now;
+        }
+    }
+    assert_eq!(m.loaded_effect(FX_MOD), Some(1), "was {before}");
+    // What the Pi itself plays, not only what the app shows.
+    m.handle_disconnect();
+    assert!(run(&mut m, 10.0, |m| m.is_connected()));
+    run(&mut m, 4.0, |_| false);
+    assert_eq!(m.loaded_effect(FX_MOD), Some(1), "on the Pi");
+}
+
 /// `OPENRIG_PI_PHASE=1` installs an effect that hangs the Pi (`bad3.rfx`) and saves it in the preset; start the Pi again
 /// with the same card, then `2`: it is left out and the Pi plays. Run it with the app's folder kept.
 #[test]

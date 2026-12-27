@@ -144,7 +144,9 @@ impl TonexManager {
                 Err(TryRecvError::Disconnected) => self.pi_effects.job = None,
             }
         }
-        if let Some((slot, block, number, until)) = self.pi_effects.play.filter(|_| self.pi_effects.job.is_none()) {
+        // Not before the preset is back after a lost connection: it would put the old type there again.
+        let settled = self.draft_replayed_slot == Some(self.active_slot) && self.pedal_asked == Some(self.active_slot);
+        if let Some((slot, block, number, until)) = self.pi_effects.play.filter(|_| settled && self.pi_effects.job.is_none()) {
             if slot != self.active_slot || Instant::now() > until {
                 self.pi_effects.play = None;
             } else if let Some(f) = self.pi_effects.get(number).cloned() {

@@ -13189,6 +13189,11 @@ impl TonexManager {
 
     fn handle_disconnect(&mut self) {
         let pedal = self.pedal_name();
+        // A network drops out for a moment now and then: what wasn't saved yet comes back with the Pi.
+        let keeps_edits = self.board.map_or(crate::window_pedal::is_pi(), |b| b == tonex::Board::Pi);
+        if keeps_edits && self.device.is_some() {
+            self.stash_active_if_dirty();
+        }
         // Unplugging drops transient in-session drafts so the app and a separately reconnected
         // pedal always fall back cleanly to their actual saved presets.
         self.reset_type_mem_link();
@@ -13204,9 +13209,11 @@ impl TonexManager {
         self.clear_fw_status();
         self.draft_replayed_slot = None;
         self.suppress_hw_readback_until = None;
-        self.unsaved_drafts = vec![None; MAX_NUM_SLOTS];
-        self.setlist_drafts.clear();
-        self.undo = (0..MAX_NUM_SLOTS).map(|_| UndoHistory::default()).collect();
+        if !keeps_edits {
+            self.unsaved_drafts = vec![None; MAX_NUM_SLOTS];
+            self.setlist_drafts.clear();
+            self.undo = (0..MAX_NUM_SLOTS).map(|_| UndoHistory::default()).collect();
+        }
         self.push_setlist_prompt = None;
         self.autosave = None;
         self.autosave_reading = [0; 10];
@@ -13220,7 +13227,8 @@ impl TonexManager {
         self.pedal_stored = vec![None; MAX_NUM_SLOTS];
         self.pending_save_restore = None;
         let base = self.preset_snapshot(self.active_slot);
-        self.set_from_snapshot(&base);
+        let edited = self.unsaved_drafts.get(self.active_slot as usize).cloned().flatten();
+        self.set_from_snapshot(edited.as_ref().unwrap_or(&base));
         self.baseline = Some(base);
         self.pending_mic_send = [None, None];
         self.pending_eq_send = None;
