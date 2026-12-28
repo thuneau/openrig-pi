@@ -2,7 +2,7 @@
 
 A guitar amp and effects processor that runs on a bare Raspberry Pi 4 with a USB audio interface, and a Windows app to edit it over your network.
 
-It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-one) by [askit.fun](https://askit.fun), moved from the pedal's processor to the Pi: the same app, presets and effects, on a computer that has room for full-size NAM captures, two of them if you like, and for bigger reverbs. There is no Linux on the Pi. The engine is the only program running on it.
+It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-one) by [askit.fun](https://askit.fun), moved from the pedal's processor to the Pi: the same app, presets and effects, on a computer that has room for full-size NAM captures, three of them if you like, and for bigger reverbs including convolution reverbs up to ten seconds in length. There is no Linux on the Pi. The engine is the only program running on it.
 
 ![The app with a full chain of 20 blocks](docs/app.png)
 
