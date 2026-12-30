@@ -37,15 +37,17 @@ int  pi_fx_put(int file, const uint8_t *d, uint32_t bytes);   /* in the place of
 int  pi_fx_again(int file);                 /* after CRASHED, SLOW or ASIDE */
 
 /* ---- the engine's core */
-void pi_fx_init(void *mem, unsigned slots); /* slots * RIG_FX_LOADED_BYTES, 64-byte aligned */
+void pi_fx_init(void *mem, unsigned slots); /* slots * (RIG_FX_LOADED_BYTES + RIG_FX_LOADED_MORE), 64-byte aligned */
 void pi_fx_block(void);                     /* once per block */
 void pi_fx_clear(int slot);                 /* starts anew when it plays next */
 /* The effect alone; knob: its own knobs' positions, 0 to 127. hz: the first knob's value when it follows the tempo, else 0.
  * 0 = it doesn't play: not there, stopped or still starting. */
-int  pi_fx_play(int slot, int file, const float *l, const float *r, float *ol, float *or_, unsigned n, const uint8_t knob[RIG_FX_LOADED_KNOBS], float hz);
+int  pi_fx_play(int slot, int file, const float *l, const float *r, float *ol, float *or_, unsigned n, const uint8_t knob[RIG_FX_LOADED_KNOBS], float hz, float bpm, float beat);
 uint32_t pi_fx_serial(void);
 int  pi_fx_state(int file);
 const rig_fx_t *pi_fx_get(int file);        /* valid until the next block */
+const char *pi_fx_shows(int file);          /* its meters' names, 0 = none */
+int  pi_fx_show(int slot, rig_fx_show_t *to); /* what the effect in this slot shows; 0 = nothing */
 /* fn(arg), but a crash in it ends only that: 1 = it crashed. Not nested. */
 int  pi_guard_call(void (*fn)(void *), void *arg);
 void pi_guard_init(void);                   /* on the core that uses it */

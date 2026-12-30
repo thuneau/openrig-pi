@@ -38,8 +38,18 @@ pub const PITCH_MODELS: [&str; 8] = [
     "Intelligent Harmonizer",
     "Pitch Glide",
 ];
-pub const DELAY_MODELS: [&str; 8] =
-    ["Tape Stereo", "Ping-Pong", "Crisp Digital", "Analog BBD", "Modulated Delay", "Slapback", "4-Tap Modulated", "Reverse"];
+/// The Twin Echo (index [`crate::tonex::DELAY_TWIN`]) is the one whose index isn't its byte.
+pub const DELAY_MODELS: [&str; 9] = [
+    "Tape Stereo",
+    "Ping-Pong",
+    "Crisp Digital",
+    "Analog BBD",
+    "Modulated Delay",
+    "Slapback",
+    "4-Tap Modulated",
+    "Reverse",
+    "Twin Echo",
+];
 /// The Pi's own reverbs (`raspberry-pi/engine/fx_lush.c`): the type each one is stored as, which is what
 /// a pedal plays instead, and its name. The block's third extra setting is the number here plus 1.
 pub const LUSH_REVERBS: [(u8, &str); 6] =
@@ -94,6 +104,22 @@ pub const EXTRA_IR_REVERB: u8 = 7;
 /// `None`: it is another kind of reverb.
 pub fn ir_reverb(sub: u8, extra: [u8; 4]) -> Option<u8> {
     (sub == 0 && extra[2] == EXTRA_IR_REVERB).then_some(extra[3])
+}
+
+/// `block` plays one of the Pi's own types. Those keep what they are, and settings of their own, in the four
+/// extra bytes, so the table of the ordinary types ([`crate::tonex_extras`]) says nothing about them.
+pub fn is_pi_type(block: usize, model: u8, extra: [u8; 4]) -> bool {
+    use crate::tonex::{fx_effective_block, fx_is_assignable, fx_sub_model, FXEXT_LOADED, FX_DYNEQ, FX_MOD, FX_REVERB};
+    if !fx_is_assignable(block) {
+        return false;
+    }
+    let sub = fx_sub_model(block, model);
+    match fx_effective_block(block, model) {
+        FX_REVERB => lush_reverb(sub, extra).is_some() || ir_reverb(sub, extra).is_some(),
+        FX_MOD => pi_mod(sub, extra).is_some(),
+        FX_DYNEQ => sub == FXEXT_LOADED,
+        _ => is_nam_pedal(block, model, extra),
+    }
 }
 
 /// How much of the file's own decay time its Decay knob leaves.
@@ -326,6 +352,7 @@ pub const CATALOG_IDS: &[(u8, u8, &str)] = &[
     (FXCAT_DELAY, 5, "delay.slapback"),
     (FXCAT_DELAY, 6, "delay.four_tap"),
     (FXCAT_DELAY, 7, "delay.reverse"),
+    (FXCAT_DELAY, crate::tonex::DELAY_TWIN, "delay.twin"),
     (FXCAT_REVERB, 0, "reverb.hall"),
     (FXCAT_REVERB, 1, "reverb.plate"),
     (FXCAT_REVERB, 2, "reverb.spring"),
@@ -446,9 +473,9 @@ pub fn block_slot_name(blk: usize) -> Option<String> {
 /// A type's name for labels: "Reverb: Plate", "Amp: Twin Reverb '65", "Cab: ..." (`block` the
 /// slot, `model` its model byte).
 pub fn type_name(block: usize, model: u8) -> String {
-    use crate::tonex::{fx_effective_block, fx_is_assignable};
+    use crate::tonex::{fx_effective_block, fx_is_assignable, fx_sub_model};
     let (category, sub) = if fx_is_assignable(block) {
-        (fx_block_to_cat(fx_effective_block(block, model)).unwrap_or(0), model & 0x07)
+        (fx_block_to_cat(fx_effective_block(block, model)).unwrap_or(0), fx_sub_model(block, model))
     } else {
         (block_default_category(block).unwrap_or(0), model & 0x7F)
     };
@@ -477,7 +504,7 @@ pub fn block_default_category(blk: usize) -> Option<u8> {
 /// record, resolved directly from `openrig_fx::catalog`.
 pub fn type_default_params(block: usize, key: u8) -> Option<[u8; 4]> {
     let (cat, model) = if crate::tonex::fx_is_assignable(block) {
-        (key >> 3, key & 7)
+        crate::tonex::fx_type_parts(key)
     } else if block == FX_NAM1 || block == FX_NAM2 {
         (CAT_AMP, key & 0x7F)
     } else if block == FX_CAB1 || block == FX_CAB2 {

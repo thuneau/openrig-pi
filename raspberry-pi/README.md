@@ -2,7 +2,7 @@
 
 For using it, see the [main page](../README.md). This is for people who want to read or change the code.
 
-The ToneX pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.14) runs on a bare-metal Raspberry Pi 4B, on top of [Circle](https://github.com/rsta2/circle). `engine/` runs the pedal's firmware files with edits guarded by `OPENRIG_PI`; pedal builds are not affected. NAM captures run on TONE3000's AArch64 engine (`engine/deps`, MIT).
+The ToneX pedal's own sound engine (`tonex-one/nam-a2/fw`, firmware v1.4.16) runs on a bare-metal Raspberry Pi 4B, on top of [Circle](https://github.com/rsta2/circle). `engine/` runs the pedal's firmware files with edits guarded by `OPENRIG_PI`; pedal builds are not affected. NAM captures run on TONE3000's AArch64 engine (`engine/deps`, MIT).
 
 | Core | Does |
 |---|---|

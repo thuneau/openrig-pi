@@ -114,7 +114,7 @@ void codec_reset_adc_peaks(void) {}
 void codec_set_hp_boost_steps(uint8_t s) { (void)s; }
 void codec_set_test_tone(uint8_t m) { (void)m; }
 const codec_stats_t *codec_stats(void) { static const codec_stats_t none; return &none; }
-uint32_t codec_tx_buffered(void) { return 0u; }
+uint32_t codec_tx_buffered(void) { return 2u * DSP_BLOCK_SIZE; } /* dsp.c: a block that starts on time */
 uint32_t codec_rx_available(void) { return 0u; }
 void codec_read_48(float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE]) { (void)l; (void)r; }
 void codec_write_48(const float l[DSP_BLOCK_SIZE], const float r[DSP_BLOCK_SIZE]) { (void)l; (void)r; }
@@ -294,8 +294,28 @@ static int put_float(uint8_t *m, int n, float f) {
 static int fx_step(void) { /* 1 = did something */
     if (!g_stats.configured || g_proto.role != PROTO_ROLE_EDITOR) return 0;
     if (g_fx_told != pi_fx_serial()) { g_fx_told = pi_fx_serial(); g_fx_list = 1; g_fx_knob = 0; }
+    static uint32_t show_at; static int show_slot;
+    if (!g_fx_list && pi_link_tx_used() < 1024u && board_cycles() - show_at > 600000u * 25u) { /* 25 ms: a block's meters and notes */
+        static const uint8_t blk[FX_ASSIGNABLE_SLOTS] = { FX_SLOT_BLOCKS };
+        show_at = board_cycles();
+        for (int k = 0; k < FX_ASSIGNABLE_SLOTS; k++) {
+            rig_fx_show_t s;
+            show_slot = (show_slot + 1) % FX_ASSIGNABLE_SLOTS;
+            if (!pi_fx_show(show_slot, &s)) continue;
+            uint8_t w[32] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, 18u, blk[show_slot] };
+            int c = 7;
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 2; j++) { /* 0 to 120 = -60 to 0 dB; the mark: 127 = none */
+                const float d = j ? s.mark[i] : s.bar[i];
+                w[c++] = j && d >= 0.0f ? 127u : d > -60.0f ? d < 0.0f ? (uint8_t)((d + 60.0f) * 2.0f) : 120u : 0u;
+            }
+            for (int i = 0; i < 8; i++) w[c++] = s.note[i] & 0x7Fu;
+            w[c++] = 0xF7;
+            usb_midi_send_sysex(w, c);
+            return 1;
+        }
+    }
     if (!g_fx_list || pi_link_tx_used() > 2048u) return 0;
-    uint8_t m[240] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, 16u, 0u };
+    uint8_t m[256] = { 0xF0, 0x7D, 0x4E, 0x32, PI_CMD, 16u, 0u };
     int n = 7;
     const rig_fx_t *f = 0;
     while (g_fx_list <= PI_FX_COUNT && !(f = pi_fx_get(g_fx_list))) { g_fx_list++; g_fx_knob = 0; }
@@ -306,7 +326,8 @@ static int fx_step(void) { /* 1 = did something */
         m[n++] = (uint8_t)f->knobs;
         n = put_text(m, n, f->name, 23); m[n++] = 1u;
         n = put_text(m, n, f->author, 31); m[n++] = 1u;
-        n = put_text(m, n, f->about, 119);
+        n = put_text(m, n, f->about, 119); m[n++] = 1u;
+        n = put_text(m, n, pi_fx_shows(g_fx_list), 40);
         g_fx_knob = 1;
     } else {
         const rig_fx_knob_t *q = &f->knob[g_fx_knob - 1];

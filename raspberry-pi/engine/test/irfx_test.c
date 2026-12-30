@@ -18,7 +18,7 @@ static float play(int blocks, int loud) {
     for (int b = 0; b < blocks; b++) {
         for (unsigned i = 0; i < PI_BLOCK; i++) { in[i] = loud == 1 ? (int32_t)rnd() / 4096 : loud == 2 ? (int32_t)(500000 * sin(ph)) : 0; ph += 2 * M_PI * 220 / 48000; }
         pi_engine_process(in, out);
-        while (pi_engine_idle()) {}
+        for (int k = 0; k < 3000 && pi_engine_idle(); k++) {}
         pi_ir_step();
         for (unsigned i = 0; i < 2 * PI_BLOCK; i++) { double v = out[i] / 8388608.0; CHECK(isfinite(v), "not a number"); e += v * v; if (first < 0 && fabs(v) > 1e-4) first = (float)b; }
         for (unsigned i = 0; i < PI_BLOCK; i++) { float v = (float)(out[2 * i] / 8388608.0), d = fabsf(v - 2 * a + b2); b2 = a; a = v; if (d > corner) corner = d; }

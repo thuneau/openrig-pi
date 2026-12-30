@@ -65,10 +65,11 @@ def build(source, out):
     r = at[0]
     version, = struct.unpack_from("<I", code, r)
     bytes_, knobs = struct.unpack_from("<II", code, r + 16)
+    more = struct.unpack_from("<I", code, r + 440)[0] if version >= 2 else 0
     name, author, about = text(r + 8), text(r + 24 + 8 * 48 + 16), text(r + 24 + 8 * 48 + 24)
-    if not name or len(name) > 23 or len(author) > 31 or len(about) > 119 or knobs > 6 or bytes_ > 256 * 1024:
-        fail("a name, author or description is too long, or it has more than 6 knobs or 256 KB of memory")
-    print(f'"{name}" by {author or "?"}: {about}\n{len(code)} bytes of code, {bytes_} of memory')
+    if not name or len(name) > 23 or len(author) > 31 or len(about) > 119 or knobs > 6 or bytes_ > 256 * 1024 or more > 4 << 20:
+        fail("a name, author or description is too long, or it has more than 6 knobs, 256 KB of memory or 4 MB more")
+    print(f'"{name}" by {author or "?"}: {about}\n{len(code)} bytes of code, {bytes_} of memory' + (f', {more} more for recordings' if more else ''))
     for k in range(knobs):
         q = r + 24 + 48 * k
         lo, hi, normal = struct.unpack_from("<fff", code, q + 8)

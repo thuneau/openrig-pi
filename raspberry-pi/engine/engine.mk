@@ -1,12 +1,12 @@
 # The OpenRig pedal engine as a static library. Shared by the kernel (Makefile) and the host tests.
 # Set ENGINE to this directory, ENGINE_CC / ENGINE_AR to the compiler, ENGINE_OUT to an output folder.
 ENGINE_FW  = $(ENGINE)/../../tonex-one/nam-a2/fw
-ENGINE_SRC = dsp fx fx_v16 fx_plate fx_spring comp cab_ir amp_sim acoustic feedback freeze dyneq \
+ENGINE_SRC = dsp fx fx_twin fx_v16 fx_plate fx_spring comp cab_ir amp_sim acoustic feedback freeze dyneq \
              env_trig looper tuner spectrum preset_store dyneq_store eq_store ptype \
              controller_proto autosave flash_bk
 ENGINE_DEP = $(ENGINE)/deps/tone3000-embedded
 # section() and optimize() place and tune code for the pedal's memories. Neither applies here.
-ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-strict-aliasing -fno-pie \
+ENGINE_CFLAGS = -std=gnu11 -O3 -mcpu=cortex-a72 -ffreestanding -fno-math-errno -fno-strict-aliasing -fno-pie \
 	-fno-stack-protector -mno-outline-atomics -U_FORTIFY_SOURCE -ffunction-sections -fdata-sections \
 	-Wall -Wno-unused-function -Wno-attributes -DOPENRIG_PI=1 -DDSP_BLOCK_SIZE=24 -DNAM_A2LITE_MAX_BUFFER_SIZE=48 -DNAM_A2FULL_MAX_BUFFER_SIZE=48 \
 	'-Dsection(x)=__unused__' '-Doptimize(x)=__unused__' \

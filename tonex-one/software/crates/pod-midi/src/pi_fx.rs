@@ -3,7 +3,7 @@
 
 /// They are numbered from 1.
 pub const COUNT: u8 = 50;
-/// A Stereo Chorus with this plus the number as its third extra setting plays it.
+/// An Extended FX block of type `FXEXT_LOADED` with this plus the number as its third extra setting plays it.
 pub const EXTRA_LOADED: u8 = 20;
 /// Own knobs; Mix comes with every block.
 pub const KNOBS: usize = 6;
@@ -26,6 +26,10 @@ impl Knob {
     pub fn value(&self, v: u8) -> f32 {
         let t = f32::from(v.min(127)) / 127.0;
         if self.even { self.lo * (self.hi / self.lo).powf(t) } else { self.lo + t * (self.hi - self.lo) }
+    }
+    /// Something to press, also with a foot switch.
+    pub fn is_button(&self) -> bool {
+        self.choices.len() == 2 && self.choices[0] == "Off" && self.choices[1] == "On"
     }
     /// Which choice position `v` is, and where a choice sits.
     pub fn choice(&self, v: u8) -> usize {
@@ -71,11 +75,32 @@ pub struct PiFx {
     pub author: String,
     pub about: String,
     pub knobs: Vec<Knob>,
+    /// The names of its meters.
+    pub shows: Vec<String>,
 }
 
-/// The loaded effect's number a modulation block of type `sub` with these extra settings plays.
-pub fn loaded(sub: u8, extra: [u8; 4]) -> Option<u8> {
-    (sub == 0 && extra[2] > EXTRA_LOADED && extra[2] < 128).then(|| extra[2] - EXTRA_LOADED)
+/// What an effect shows while it plays, some 20 times a second.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Show {
+    /// dB, -60 to 0, and a line across the meter.
+    pub bars: [(f32, Option<f32>); 4],
+    /// MIDI notes it hears.
+    pub notes: Vec<u8>,
+}
+/// The Pi's `5D 12` after those two bytes: the block and what it shows.
+pub fn parse_show(b: &[u8]) -> Option<(usize, Show)> {
+    if b.len() < 17 {
+        return None;
+    }
+    let db = |v: u8| f32::from(v) / 2.0 - 60.0;
+    let bars = std::array::from_fn(|i| (db(b[1 + 2 * i].min(120)), Some(b[2 + 2 * i]).filter(|&m| m <= 120).map(db)));
+    Some((usize::from(b[0]), Show { bars, notes: b[9..17].iter().copied().filter(|&n| n > 0).collect() }))
+}
+
+/// The loaded effect's number a block of this type with these extra settings plays. In v0.22 it was a Stereo Chorus.
+pub fn loaded(kind: usize, sub: u8, extra: [u8; 4]) -> Option<u8> {
+    use crate::tonex::{FXEXT_LOADED, FX_DYNEQ, FX_MOD};
+    (((kind, sub) == (FX_DYNEQ, FXEXT_LOADED) || (kind, sub) == (FX_MOD, 0)) && extra[2] > EXTRA_LOADED && extra[2] < 128).then(|| extra[2] - EXTRA_LOADED)
 }
 
 /// Knob positions as the block's settings, and back: its first, second and fourth, then the extra ones.
@@ -96,6 +121,7 @@ pub fn parse_effect(b: &[u8]) -> Option<PiFx> {
         name: t.next()?,
         author: t.next()?,
         about: t.next()?,
+        shows: t.next().unwrap_or_default().split('|').filter(|s| !s.is_empty()).take(4).map(str::to_string).collect(),
         knobs: vec![Knob::default(); usize::from(*knobs).min(KNOBS)],
     })
 }
@@ -147,8 +173,15 @@ mod tests {
         }
         assert_eq!(stages.text(stages.start()), "6");
         assert_eq!(from_settings(to_settings(3, 9, [1, 2, 3, 4, 5, 6]).0, to_settings(3, 9, [1, 2, 3, 4, 5, 6]).1), [1, 2, 3, 4, 5, 6]);
-        assert_eq!(loaded(0, to_settings(3, 9, [0; 6]).1), Some(3));
-        assert!(loaded(0, [0, 0, 4, 0]).is_none() && loaded(1, [0, 0, 23, 0]).is_none());
+        use crate::tonex::{FX_DYNEQ, FX_MOD};
+        let e = to_settings(3, 9, [0; 6]).1;
+        assert_eq!((loaded(FX_DYNEQ, 7, e), loaded(FX_MOD, 0, e)), (Some(3), Some(3)));
+        assert!(loaded(FX_MOD, 0, [0, 0, 4, 0]).is_none() && loaded(FX_MOD, 1, e).is_none() && loaded(FX_DYNEQ, 0, e).is_none());
         assert!(read_file(b"RFX1").is_err());
+        let (block, s) = parse_show(&[6, 120, 127, 60, 40, 0, 127, 0, 127, 40, 64, 0, 0, 0, 0, 0, 0]).unwrap();
+        assert_eq!((block, s.bars[0], s.bars[1], s.notes), (6, (0.0, None), (-30.0, Some(-40.0)), vec![40, 64]));
+        assert!(parse_show(&[6, 1]).is_none());
+        assert_eq!(parse_effect(b"\x02\x03\x01Rotary\x01me\x01it\x01In|Out").unwrap().shows, ["In", "Out"]);
+        assert!(parse_effect(b"\x02\x03\x01Rotary\x01me\x01it").unwrap().shows.is_empty());
     }
 }

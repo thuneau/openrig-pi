@@ -128,5 +128,5 @@ const rig_fx_t rig_fx = {
       { "Stages", 0, 0, 1.0f, "", 0, "4|6|8|10|12" },
       { "Stereo", 0.0f, 180.0f, 60.0f, "deg", 0, 0 },
       { "Shape", 0, 0, 0.0f, "", 0, "Sine|Triangle|Vintage|Drift" } },
-    start, process, "OpenRig Pi", "4 to 12 stages in stereo, from a gentle swirl to a deep jet"
+    start, process, "OpenRig Pi", "4 to 12 stages in stereo, from a gentle swirl to a deep jet", 0, 0
 };

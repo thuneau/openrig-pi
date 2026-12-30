@@ -139,8 +139,18 @@ int pi_engine_init(void *pool, size_t bytes) {
     return 1;
 }
 
+/* 100 Hz, as the pedal's main loop: between two blocks, where it doesn't hold the sound up. */
+static uint32_t g_tick_due;
+static void tick(void) {
+    g_ticks = g_tick_due = 0u;
+    pi_main_tick();
+    own_tick();
+    pi_store_settle();
+}
+
 void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
     float hot[PI_BLOCK], x[PI_BLOCK], l[PI_BLOCK], r[PI_BLOCK];
+    const uint32_t c0 = board_cycles();
     pi_fx_block();
     for (unsigned i = 0; i < PI_BLOCK; i++) {
         x[i] = (float)in[i] * (1.0f / 8388608.0f);
@@ -164,12 +174,9 @@ void pi_engine_process(const int32_t in[PI_BLOCK], int32_t out[2u * PI_BLOCK]) {
             out[2u * i + (unsigned)c] = (int32_t)v[c];
         }
     }
-    if (++g_ticks >= 480u / PI_BLOCK) { /* 100 Hz, as the pedal's main loop */
-        g_ticks = 0u;
-        pi_main_tick();
-        own_tick();
-        pi_store_settle();
-    }
+    if (++g_ticks >= 480u / PI_BLOCK) g_tick_due = 1u;
+    if (g_ticks >= 960u / PI_BLOCK) tick(); /* there was no time between the blocks */
+    dsp_pi_block_took(board_cycles() - c0);
 }
 
 int pi_engine_calm(void) {
@@ -182,6 +189,7 @@ int pi_engine_calm(void) {
 
 int pi_engine_idle(void) {
     /* A preset change in progress goes first, as on the pedal. */
+    if (g_tick_due) { tick(); return 1; }
     if (dsp_background_step()) return 1;
     int r = pi_main_poll();
     pi_store_settle(); /* a message is handled whole: what it saved belongs together */

@@ -2252,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "openrig-core"
-version = "1.36.0"
+version = "1.40.0"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "pod-device"
-version = "1.6.0"
+version = "1.6.2"
 dependencies = [
  "anyhow",
  "serde",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "pod-midi"
-version = "1.6.0"
+version = "1.6.2"
 dependencies = [
  "anyhow",
  "ed25519-compact",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "pod-store"
-version = "1.6.0"
+version = "1.6.2"
 
 [[package]]
 name = "pod-tone3000"
@@ -3286,7 +3286,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tonex-one-software"
-version = "1.6.0"
+version = "1.6.2"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3307,7 +3307,7 @@ dependencies = [
 
 [[package]]
 name = "tonex-sdp"
-version = "1.6.0"
+version = "1.6.2"
 dependencies = [
  "anyhow",
  "libc",

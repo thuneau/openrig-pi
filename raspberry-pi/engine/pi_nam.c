@@ -2,6 +2,8 @@
 #define PI_NAM_IMPL
 #include <string.h>
 #include "../deps/tone3000-embedded/engines/cortex-m7/a2lite/nam_a2lite.h"
+#include "nam_rest.h"
+#include "dsp_block.h"
 #include "pi_nam_full.h"
 #include "nam_loader.h"
 #include "preset_store.h"
@@ -130,6 +132,26 @@ void pi_nam_init(nam_a2lite_t *i, const nam_a2lite_weights_t *w, nam_a2lite_stat
 void pi_nam_process(nam_a2lite_t *i, const float *const *in, float *const *out, int n) {
     if (i->weights->is_full) nam_a2full_process(&i->full, in, out, n);
     else                     nam_a2lite_process(&i->lite, in, out, n);
+}
+/* The pedal's nam_rest.h works out what a capture holds after a long silence. Here it plays the silence, a
+ * block at a time: there is time for it, and it is right for both sizes. `layer`: 0 clears the memory, 1 plays. */
+#define REST_CLEAR 8192u
+void nam_rest_begin(nam_rest_t *j) { memset(j, 0, sizeof *j); }
+int nam_rest_step(nam_a2lite_t *i, nam_rest_t *j, int max_cols) {
+    (void)max_cols;
+    if (j->layer == 0u) {
+        const size_t off = (size_t)j->col * REST_CLEAR, left = sizeof *i->state - off;
+        memset((uint8_t *)i->state + off, 0, left < REST_CLEAR ? left : REST_CLEAR);
+        j->col++;
+        if (left <= REST_CLEAR) { j->layer = 1u; j->col = 0; }
+        return 0;
+    }
+    float zero[DSP_BLOCK_SIZE] = { 0 }, out[DSP_BLOCK_SIZE];
+    const float *in_p[1] = { zero };
+    float *out_p[1] = { out };
+    pi_nam_process(i, in_p, out_p, DSP_BLOCK_SIZE);
+    j->col += DSP_BLOCK_SIZE;
+    return j->col >= NAM_A2LITE_PREWARM_SAMPLES;
 }
 void pi_nam_prewarm(nam_a2lite_t *i) {
     if (i->weights->is_full) nam_a2full_prewarm(&i->full);

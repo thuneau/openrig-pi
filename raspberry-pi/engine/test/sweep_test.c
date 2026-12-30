@@ -15,7 +15,7 @@ static void play(int blocks) { /* two tones */
     for (int b = 0; b < blocks; b++) {
         for (unsigned i = 0; i < PI_BLOCK; i++, t++) in[i] = (int32_t)((sin(t * 0.0288) + 0.5 * sin(t * 0.101)) * 0.06 * 8388607.);
         pi_engine_process(in, out);
-        while (pi_engine_idle()) {}
+        for (int k = 0; k < 3000 && pi_engine_idle(); k++) {}
         for (unsigned i = 0; i < PI_BLOCK; i++) { const int k = b * (int)PI_BLOCK + (int)i; out_l[k] = (float)out[2 * i] / 8388608.0f; out_r[k] = (float)out[2 * i + 1] / 8388608.0f; if (!isfinite(out_l[k])) { CHECK(0, "not a number"); exit(1); } }
     }
 }

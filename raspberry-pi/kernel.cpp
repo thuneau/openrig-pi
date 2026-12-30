@@ -19,12 +19,14 @@
 //
 #include "kernel.h"
 #include <circle/util.h>
+#include <circle/nulldevice.h>
 #include <assert.h>
 
 static const char FromKernel[] = "kernel";
 
 CKernel::CKernel (void)
 :	m_Screen (m_Options.GetWidth (), m_Options.GetHeight ()),
+	m_HasScreen (FALSE),
 	m_Timer (&m_Interrupt),
 	m_Logger (m_Options.GetLogLevel (), &m_Timer),
 	m_USBHCI (&m_Interrupt, &m_Timer, TRUE)	// plug and play
@@ -42,7 +44,9 @@ boolean CKernel::Initialize (void)
 
 	if (bOK)
 	{
-		bOK = m_Screen.Initialize ();
+#ifndef RIG_NO_SCREEN	// for the test: as if nothing were on HDMI
+		m_HasScreen = m_Screen.Initialize ();	// the Pi 4 has no display to set up then
+#endif
 	}
 
 	if (bOK)
@@ -55,7 +59,7 @@ boolean CKernel::Initialize (void)
 		CDevice *pTarget = m_DeviceNameService.GetDevice (m_Options.GetLogDevice (), FALSE);
 		if (pTarget == 0)
 		{
-			pTarget = &m_Screen;
+			pTarget = m_HasScreen ? static_cast<CDevice *> (&m_Screen) : new CNullDevice;
 		}
 
 		bOK = m_Logger.Initialize (pTarget);
@@ -99,7 +103,7 @@ static void Bar (char *s, unsigned peak)
 #include <circle/cputhrottle.h>
 #include "engine/pi_engine.h"
 
-static const char VersionMark[] = "OpenRigPi4:version:0.22.3"; // the app reads it from the image
+static const char VersionMark[] = "OpenRigPi4:version:0.24.3"; // the app reads it from the image
 static const char *const Version = VersionMark+19;
 static const unsigned Bypass=1024;
 
@@ -359,7 +363,7 @@ static void Detach ()
 	silence->on=true;
 	Interface::NotPlaying();
 }
-static char statusJson[1024]="{}";
+static char statusJson[2048]="{}";
 static const char site[] =
 #include "dashboard.h"
 ;
@@ -466,7 +470,7 @@ TShutdownMode CKernel::Run ()
 	silence=new Silence;
 	Attach(&m_Logger);
 	m_Logger.SetNewTarget(nullptr);
-	m_Screen.Write("\033[H\033[J",6);
+	if(m_HasScreen) m_Screen.Write("\033[H\033[J",6);
 #ifndef RIG_SELFTEST
 	if(online && Net::wifiWanted) new Net::WiFi;
 #endif
@@ -533,11 +537,19 @@ TShutdownMode CKernel::Run ()
 		json.Format("{\"name\":\"%s\",\"control\":%u,\"input\":%u,\"output\":%u,"
 			"\"fifo\":%u,\"load\":%u,\"max\":%u,\"underruns\":%u,\"dropped\":%u,"
 			"\"malformed\":%u,\"late\":%u,\"blocks\":%u,\"version\":\"%s\",\"trial\":%u,\"staged\":%u,"
-			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u,\"calmmax\":%u,\"calmlate\":%u,\"prepared\":%u,\"board\":\"%x\",\"fxwhy\":\"%s\"}",
+			"\"mhz\":%u,\"celsius\":%u,\"nam\":%u,\"slot\":%u,\"app\":%u,\"net\":\"%s\",\"wifi\":\"%s\",\"between\":%u,\"store\":\"%s\",\"wifiname\":\"%s\",\"cores\":%u,\"shared\":%u,\"block\":%u,\"tail\":%u,\"taillate\":%u,\"calmmax\":%u,\"calmlate\":%u,\"prepared\":%u,\"board\":\"%x\",\"fxwhy\":\"%s\",\"long\":[\"",
 			st.name,c,pi,po,audio.level,tenths,Load(audio.worst),audio.underruns,
 			audio.dropped,audio.malformed,Load(audio.late),blocks,Version,unsigned(Remote::trial),unsigned(Remote::staged),
 			mhz,celsius,st.nam_ready,st.slot,unsigned(Link::connected),
 			!Net::active?"none":Net::active==Net::cable?"cable":"wifi",Net::State(),Load(audio.between),Card::state,Net::wifiName,pi_par_wanted()?2u:1u,unsigned(shared),PI_BLOCK_US,tail,unsigned(pi_ir_late()),Load(audio.calmWorst),Load(audio.calmLate),Effects::prepared,board,Effects::why);
+		for(int w=0;w<3;w++){ // the longest audio block, the latest past 400 us and the usual one (engine/pi_engine.h)
+			uint32_t v[8];uint16_t us[20];CString t;
+			if(w) json.Append("\",\"");
+			if(!dsp_pi_long_block(w,v,us)) continue;
+			t.Format("%u %u %u s%u c%u b%u t%u r%u:",v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);json.Append(t);
+			for(int b=0;b<20;b++) if(us[b]) {t.Format(" %d=%u",b,us[b]);json.Append(t);}
+		}
+		json.Append("\"]}");
 		// HTTP workers and screen task are cooperative on core zero.
 		if(json.GetLength()<sizeof statusJson) strcpy(statusJson,(const char *)json);
 		CString io;
@@ -572,6 +584,6 @@ TShutdownMode CKernel::Run ()
 			ip.GetLength()?(const char*)ip:"-",Link::connected?"CONNECTED":"not connected",
 			!Net::active?"none yet":Net::active==Net::cable?"cable":"WiFi",Net::State(),Net::wifiName,Card::state,Controller::name[0]?Controller::name:"none",
 			Remote::Code()[0]?"PAIRING CODE FOR THE APP: ":"",Remote::Code());
-		m_Screen.Write((const char*)page,page.GetLength());
+		if(m_HasScreen) m_Screen.Write((const char*)page,page.GetLength());
 	}
 }

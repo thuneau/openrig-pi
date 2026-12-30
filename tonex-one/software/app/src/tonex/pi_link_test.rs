@@ -588,6 +588,17 @@ fn a_nam_pedal_is_kept() {
         let l = t.rsplit("plays [").next().unwrap();
         u32::from_str_radix(&l[18..26], 16).unwrap()
     };
+    // Until the pedal plays another capture: how long that takes depends on this computer.
+    let settle = |m: &mut TonexManager| {
+        if log.is_none() {
+            run(m, 4.0, |_| false);
+            return;
+        }
+        let (was, from) = (pedal_plays(), Instant::now());
+        run(m, 30.0, |_| ![0, was].contains(&pedal_plays()));
+        println!("the pedal's capture changed after {:.1} s", from.elapsed().as_secs_f32());
+        run(m, 0.5, |_| false);
+    };
     crate::window_pedal::be_the_pi_window();
     crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
     let mut m = TonexManager::new(egui::Context::default());
@@ -622,20 +633,20 @@ fn a_nam_pedal_is_kept() {
     m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path: nam.clone() });
     note(&m, "loaded");
     assert!(run(&mut m, 5.0, |m| m.pedal_ready), "the Pi has it");
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     assert!(m.is_slot_dirty(slot), "an unsaved edit");
     let first = log.is_some().then(&pedal_plays);
     assert_ne!(first, Some(0), "it plays");
     m.apply(TonexIntent::UploadCaptureFile { slot, nam_unit: PEDAL_UNIT, path: nam2.clone() });
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     let second = log.is_some().then(&pedal_plays);
     assert!(log.is_none() || first != second && second != Some(0), "the other one plays");
     m.apply(TonexIntent::Undo);
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     assert_eq!(m.nam_in(slot as usize, PEDAL_UNIT).path.as_deref(), Some(nam.as_str()));
     assert_eq!(log.is_some().then(&pedal_plays), first, "Undo brings the first one back, on the Pi too");
     m.apply(TonexIntent::SetNamLite { unit: PEDAL_UNIT, lite: true });
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     let lite = log.is_some().then(&pedal_plays);
     assert!(log.is_none() || lite != first && lite != Some(0), "the small size plays");
     assert_eq!(m.nam_in(slot as usize, 0).path.as_deref(), Some(nam.as_str()), "the amps keep theirs");
@@ -643,11 +654,11 @@ fn a_nam_pedal_is_kept() {
     m.apply(TonexIntent::SaveSlot(slot));
     assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)), "saved: {:?} {:?}", m.status, m.error);
     m.apply(TonexIntent::SelectSlot(other));
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     assert!(!m.pedal_ready && m.nam_in(other as usize, PEDAL_UNIT).path.is_none(), "the other preset has none");
     assert!(log.is_none() || pedal_plays() == 0);
     m.apply(TonexIntent::SelectSlot(slot));
-    run(&mut m, 2.5, |_| false);
+    settle(&mut m);
     assert!(m.pedal_ready && !m.is_slot_dirty(slot), "comes back as saved");
     assert_eq!(log.is_some().then(&pedal_plays), lite);
     // taken out, and Reset puts the saved one back
@@ -961,7 +972,95 @@ fn effects_are_installed() {
         assert!(run(&mut m, 15.0, |m| m.pi_effects.busy().is_none() && m.pi_effects.get(n).is_none()));
     }
     assert_eq!((m.pi_effects.list.len(), m.loaded_effect(FX_MOD), m.pi_effects.list[0].state), (1, Some(1), State::Fine));
+    // Several of one effect, each with its own settings, the button, and meters.
+    load(&mut m, "rotary.rfx");
+    assert!(run(&mut m, 15.0, |m| m.pi_effects.list.iter().any(|f| f.name == "Rotary Speaker")), "{:?} {:?}", m.pi_effects.failed, m.pi_effects.list);
+    let n = m.pi_effects.list.iter().find(|f| f.name == "Rotary Speaker").unwrap().number;
+    assert!(run(&mut m, 5.0, |m| m.loaded_effect(FX_MOD) == Some(n)));
+    let f = m.pi_effects.get(n).unwrap().clone();
+    assert!(f.knobs[0].is_button() && f.shows == ["Tubes", "Output"], "{f:?}");
+    assert!(run(&mut m, 15.0, |m| m.pi_effects.show(FX_MOD).is_some()), "its meters");
+    for block in [FX_GATE, FX_FILTER] {
+        m.apply(super::pi_effects::effect_intent(block, &f, 127));
+        assert!(run(&mut m, 5.0, |m| m.loaded_effect(block) == Some(n)));
+        m.apply(TonexIntent::SetFxEnable { block, enabled: true });
+        m.apply(TonexIntent::SetFxParam { block, pidx: 0, value: 127 });
+        run(&mut m, 1.0, |_| false);
+    }
+    run(&mut m, 5.0, |_| false);
+    // An emulated Pi can be too slow for them, and then it is stopped as it should be.
+    let state = m.pi_effects.get(n).unwrap().state;
+    println!("the rotary: {state:?}");
+    assert!(m.is_connected() && matches!(state, State::Fine | State::Slow));
     println!("effects installed");
+}
+
+/// An answer the Pi sent just before an effect was chosen arrives after it: the effect stays. What the user chooses next wins.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn a_late_answer_does_not_undo_an_effect() {
+    use pod_midi::tonex::{fx_encode_model, FX_DYNEQ};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    assert!(run(&mut m, 5.0, |m| m.pi_effects.get(1).is_some()));
+    run(&mut m, 1.0, |_| false);
+    let f = m.pi_effects.get(1).unwrap().clone();
+    let old = (m.fx[FX_GATE].model, m.fx[FX_GATE].p);
+    // The number, then the type with it.
+    for back in [false, true] {
+        m.apply(super::pi_effects::effect_intent(FX_GATE, &f, 64));
+        assert!(run(&mut m, 4.0, |m| m.loaded_effect(FX_GATE) == Some(1)));
+        m.v16_extras.fx_ext_p[FX_GATE] = [0; 4];
+        if back {
+            (m.fx[FX_GATE].model, m.fx[FX_GATE].p) = old;
+        }
+        assert!(run(&mut m, 4.0, |m| m.loaded_effect(FX_GATE) == Some(1)), "back: {back}");
+        run(&mut m, 5.5, |_| false);
+        assert_eq!(m.loaded_effect(FX_GATE), Some(1));
+        m.apply(TonexIntent::SetFxModel { block: FX_GATE, model: old.0 });
+        run(&mut m, 2.0, |_| false);
+    }
+    m.apply(super::pi_effects::effect_intent(FX_GATE, &f, 64));
+    assert!(run(&mut m, 4.0, |m| m.loaded_effect(FX_GATE) == Some(1)));
+    m.apply(TonexIntent::SetFxModel { block: FX_GATE, model: fx_encode_model(FX_GATE, FX_DYNEQ, 0) });
+    run(&mut m, 5.0, |_| false);
+    assert_eq!((m.loaded_effect(FX_GATE), m.fx[FX_GATE].model), (None, fx_encode_model(FX_GATE, FX_DYNEQ, 0)), "the user's choice");
+}
+
+/// v0.22 had loaded effects in Modulation 1. Such a preset moves to Extended FX and keeps its settings.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn an_old_loaded_effect_moves_to_extended() {
+    use pod_midi::tonex::{fx_encode_model, fx_sub_model, FXEXT_LOADED, FX_DYNEQ};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    assert!(run(&mut m, 5.0, |m| m.pi_effects.get(1).is_some()));
+    let slot = m.active_slot;
+    for enabled in [true, false] {
+        m.apply(TonexIntent::PlayPiType { block: FX_MOD, model: fx_encode_model(FX_MOD, FX_MOD, 0), params: [11, 22, 33, 44], extra: [55, 66, 21, 77] });
+        m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled });
+        let there = |m: &TonexManager| fx_effective_block(FX_MOD, m.fx[FX_MOD].model) == FX_DYNEQ && fx_sub_model(FX_MOD, m.fx[FX_MOD].model) == FXEXT_LOADED && m.loaded_effect(FX_MOD) == Some(1);
+        assert!(run(&mut m, 6.0, |m| there(m)), "{:?} {:?}", m.fx[FX_MOD], m.status);
+        run(&mut m, 2.0, |_| false);
+        assert_eq!((m.fx[FX_MOD].p, m.v16_extras.fx_ext_p[FX_MOD], m.fx[FX_MOD].enabled), ([11, 22, 33, 44], [55, 66, 21, 77], enabled));
+        m.apply(TonexIntent::SaveSlot(slot));
+        assert!(run(&mut m, 5.0, |m| !m.is_slot_dirty(slot)));
+        m.apply(TonexIntent::SelectSlot(u8::from(slot == 0)));
+        run(&mut m, 2.0, |_| false);
+        m.apply(TonexIntent::SelectSlot(slot));
+        run(&mut m, 2.0, |_| false);
+        assert!(there(&m) && !m.is_slot_dirty(slot) && m.fx[FX_MOD].enabled == enabled, "it stays");
+    }
 }
 
 /// The same over a line that stalls or breaks while the effect is on its way: it still ends up playing.
@@ -1047,4 +1146,203 @@ fn a_hanging_effect_is_left_out() {
     }
     m.apply(TonexIntent::SaveSlot(m.active_slot));
     println!("lost it: {}", run(&mut m, 25.0, |m| !m.is_connected()));
+}
+
+/// A preset is loaded, changed a lot (a split, two loaded effects), and the result kept in another place: that one has
+/// all of it, and the first one is as it was, in the app and on the Pi.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn an_edited_preset_is_saved_elsewhere() {
+    use pod_midi::tonex::{fx_encode_model, FXEXT_LOADED, FX_DYNEQ};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 4.0, |_| false);
+    if m.bypass {
+        m.apply(TonexIntent::ToggleBypass);
+        run(&mut m, 0.5, |_| false);
+    }
+    let loaded = |b: usize| fx_encode_model(b, FX_DYNEQ, FXEXT_LOADED);
+    let mut wrong = Vec::new();
+    for dst in std::env::var("DST").unwrap_or("9,1".into()).split(',').map(|s| s.parse::<u8>().unwrap()) {
+        m.apply(TonexIntent::SelectSlot(0));
+        run(&mut m, 2.0, |_| false);
+        if let Ok(nam) = std::env::var("OPENRIG_PI_NAM") {
+            m.apply(TonexIntent::UploadCaptureFile { slot: 0, nam_unit: 0, path: nam });
+            run(&mut m, 5.0, |_| false);
+            m.apply(TonexIntent::SetNamLite { unit: 0, lite: false });
+            run(&mut m, 2.0, |_| false);
+        }
+        m.apply(TonexIntent::PlayPiType { block: FX_MOD, model: loaded(FX_MOD), params: [11, 22, 127, 44], extra: [55, 66, 21, 77] });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetFxEnable { block: FX_MOD, enabled: true });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SaveSlot(0));
+        run(&mut m, 2.0, |_| false);
+        let first_sound = m.live_snapshot();
+        // changed
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::PlayPiType { block: FX_MOD, model: loaded(FX_MOD), params: [1, 2, 127, 4], extra: [5, 6, 22, 7] });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::PlayPiType { block: FX_MOD2, model: loaded(FX_MOD2), params: [9, 8, 126, 6], extra: [5, 4, 23, 2] });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetFxEnable { block: FX_MOD2, enabled: true });
+        run(&mut m, 1.2, |_| false);
+        let mut sp = m.split;
+        (sp.enabled, sp.blend_cc, sp.level_a) = (true, 40, 80);
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetSplitCfg(sp));
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetBlockLane { block: FX_MOD, lane: 1 });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetBlockLane { block: FX_MOD2, lane: 2 });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetFxParam { block: FX_REVERB, pidx: 0, value: 91 });
+        m.apply(TonexIntent::SetNamLite { unit: 0, lite: true }); // a capture that only this one has
+        run(&mut m, 2.5, |_| false);
+        let edited_sound = m.live_snapshot();
+        assert!(plays(&m, false));
+        assert!(m.is_slot_dirty(0) && edited_sound != first_sound);
+        m.apply(TonexIntent::DuplicateSlot { src_slot: 0, dst_setlist: m.active_setlist, dst_slot: dst, name: "A copy".into() });
+        run(&mut m, 3.0, |_| false);
+        println!("-- copy to {dst}: plays {}, name {:?}, status {:?}, error {:?}, dirty 0: {} dst: {}", m.active_slot, m.presets()[dst as usize].name, m.status, m.error, m.is_slot_dirty(0), m.is_slot_dirty(dst));
+        let same = |a: &SavedSnapshot, b: &SavedSnapshot| { let mut a = a.clone(); a.slot = b.slot; a == *b };
+        let mut check = |m: &TonexManager, what: &str, slot: u8, want: &SavedSnapshot| {
+            let have = m.live_snapshot();
+            if m.active_slot != slot || !same(want, &have) {
+                let (a, b) = (format!("{want:#?}"), format!("{have:#?}"));
+                let d: Vec<_> = a.lines().zip(b.lines()).filter(|(x, y)| x != y).take(6).map(|(x, y)| format!("{} / {}", x.trim(), y.trim())).collect();
+                wrong.push(format!("copy to {dst}, {what}: slot {} want {slot}: {d:?}", m.active_slot));
+            }
+            if m.is_slot_dirty(slot) { wrong.push(format!("copy to {dst}, {what}: slot {slot} counts as edited")); }
+        };
+        check(&m, "at once", dst, &edited_sound);
+        assert!(plays(&m, false), "the smaller amp went along");
+        if let Ok(log) = std::env::var("OPENRIG_PI_LOG") {
+            let t = std::fs::read_to_string(log).unwrap();
+            assert!(!t.rsplit("plays [").next().unwrap().starts_with("00000000"), "an amp plays at once");
+        }
+        for round in 0..2 {
+            m.apply(TonexIntent::SelectSlot(0));
+            run(&mut m, 2.5, |_| false);
+            check(&m, &format!("the first one, round {round}"), 0, &first_sound);
+            assert!(plays(&m, true), "the first one has its amp, {}%", m.cpu_pct);
+            m.apply(TonexIntent::SelectSlot(dst));
+            run(&mut m, 2.5, |_| false);
+            check(&m, &format!("the new one, round {round}"), dst, &edited_sound);
+            assert!(plays(&m, false), "the new one has its own, {}%", m.cpu_pct);
+        }
+        m.apply(TonexIntent::SelectSlot(0));
+        run(&mut m, 4.0, |_| false);
+        // the app is closed, and another one on another computer asks the Pi
+        for (what, slot, want) in [("the first one, asked from the Pi", 0, &first_sound), ("the new one, asked from the Pi", dst, &edited_sound)] {
+            m.apply(TonexIntent::SelectSlot(slot));
+            run(&mut m, 2.0, |_| false);
+            m.fx = Default::default();
+            m.split = Default::default();
+            m.unsaved_drafts = vec![None; MAX_NUM_SLOTS];
+            m.draft_replayed_slot = None;
+            let _ = m.device.as_mut().unwrap().request_fx_state();
+            let _ = m.device.as_mut().unwrap().request_slot_state(slot);
+            run(&mut m, 2.0, |_| false);
+            if (m.fx, m.split) != (want.fx, want.split) { wrong.push(format!("copy to {dst}, {what}: fx same {} split same {}", m.fx == want.fx, m.split == want.split)); }
+        }
+    }
+    println!("{}", wrong.join("\n"));
+    assert!(wrong.is_empty());
+}
+
+/// After an_edited_preset_is_saved_elsewhere (`DST=9`) with the same card: the Pi started again, and another computer.
+#[test]
+#[ignore = "needs a pi_host with the card of an_edited_preset_is_saved_elsewhere"]
+fn both_are_there_after_a_restart() {
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let mut m = TonexManager::new(egui::Context::default());
+    m.keep_bank_files = true;
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 4.0, |_| false);
+    for (slot, split, mod_params, first_sound) in [(0u8, false, [11, 22, 127, 44], false), (9, true, [1, 2, 127, 4], true)] {
+        m.apply(TonexIntent::SelectSlot(slot));
+        run(&mut m, 2.5, |_| false);
+        assert_eq!((m.active_slot, m.split.enabled, m.fx[FX_MOD].p, m.fx[FX_MOD2].p == [9, 8, 126, 6]), (slot, split, mod_params, first_sound));
+        assert!(m.nam1_ready);
+        // what the Pi has for it, asked anew
+        let _ = m.device.as_mut().unwrap().get_v16_bulk_extras(Some(slot));
+        run(&mut m, 1.0, |_| false);
+        let e = m.pedal_stored[slot as usize].as_ref().unwrap().v16_extras.fx_ext_p;
+        assert_eq!((e[FX_MOD], e[FX_MOD2]), if first_sound { ([5, 6, 22, 7], [5, 4, 23, 2]) } else { ([55, 66, 21, 77], e[FX_MOD2]) }, "slot {slot}");
+    }
+    assert_eq!((m.split.blend_cc, m.split.level_a), (40, 80));
+}
+
+/// The app is closed with unsaved edits and opened again (after an update, say): they are there, and "Save as" keeps them.
+#[test]
+#[ignore = "needs a running pi_host with a card"]
+fn edits_from_before_an_update_are_saved_elsewhere() {
+    use pod_midi::tonex::{fx_encode_model, FXEXT_LOADED, FX_DYNEQ};
+    let addr = std::env::var("OPENRIG_PI_ADDR").unwrap();
+    crate::window_pedal::be_the_pi_window();
+    crate::pi_window::set_address(pod_midi::net::parse_address(&addr).unwrap());
+    let open = || {
+        let mut m = TonexManager::new(egui::Context::default());
+        m.keep_bank_files = true;
+        m
+    };
+    let mut m = open();
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 4.0, |_| false);
+    let slot = 3;
+    m.apply(TonexIntent::SelectSlot(slot));
+    run(&mut m, 2.5, |_| false);
+    m.apply(TonexIntent::SaveSlot(slot)); // app and Pi have different factory presets here
+    run(&mut m, 2.0, |_| false);
+    let first_sound = m.live_snapshot();
+    assert!(!m.is_slot_dirty(slot));
+    for (block, extra) in [(FX_MOD, [5, 6, 22, 7]), (FX_MOD2, [5, 4, 23, 2])] {
+        m.apply(TonexIntent::PlayPiType { block, model: fx_encode_model(block, FX_DYNEQ, FXEXT_LOADED), params: [9, 8, 126, 6], extra });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetFxEnable { block, enabled: true });
+        run(&mut m, 1.2, |_| false);
+        m.apply(TonexIntent::SetBlockLane { block, lane: if block == FX_MOD { 1 } else { 2 } });
+        run(&mut m, 1.2, |_| false);
+    }
+    m.apply(TonexIntent::SetSplitCfg(TonexSplitCfg { enabled: true, blend_cc: 40, ..m.split }));
+    run(&mut m, 2.0, |_| false);
+    let edited_sound = m.live_snapshot();
+    let (file, bank) = (m.draft_file(), m.setlists.clone());
+    drop(m);
+    std::thread::sleep(Duration::from_secs(2));
+    let mut m = open();
+    m.setlists = bank;
+    m.restore_drafts(file);
+    m.try_connect();
+    assert!(run(&mut m, 6.0, |m| m.is_connected()), "{:?}", m.error);
+    run(&mut m, 5.0, |_| false);
+    assert_eq!((m.active_slot, m.live_snapshot() == edited_sound, m.is_slot_dirty(slot)), (slot, true, true), "the edits are back");
+    m.apply(TonexIntent::OpenSaveAs(None));
+    assert!(m.dup_modal.as_ref().is_some_and(|d| d.save_as && d.src_slot == slot && d.replace.is_none()));
+    m.dup_modal = None;
+    m.apply(TonexIntent::DuplicateSlot { src_slot: slot, dst_setlist: m.active_setlist, dst_slot: 12, name: "A copy".into() });
+    run(&mut m, 3.0, |_| false);
+    let is = |m: &TonexManager, s: u8, want: &SavedSnapshot| {
+        let have = SavedSnapshot { slot: want.slot, ..m.live_snapshot() };
+        let (a, b) = (format!("{want:#?}"), format!("{have:#?}"));
+        let d: Vec<_> = a.lines().zip(b.lines()).filter(|(x, y)| x != y).take(6).collect();
+        assert!(m.active_slot == s && have == *want && !m.is_slot_dirty(s), "slot {s} plays {}, edited {}: {d:?}", m.active_slot, m.is_slot_dirty(s));
+    };
+    is(&m, 12, &edited_sound);
+    for (s, want) in [(slot, &first_sound), (12, &edited_sound), (slot, &first_sound)] {
+        m.apply(TonexIntent::SelectSlot(s));
+        run(&mut m, 2.5, |_| false);
+        is(&m, s, want);
+    }
+    assert!(m.slot_holds_a_preset(12) && m.slot_holds_a_preset(slot) && !m.slot_holds_a_preset(40));
 }

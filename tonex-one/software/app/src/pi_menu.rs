@@ -367,7 +367,7 @@ impl PiMenu {
                         } else if reserve == 144 {
                             "144 is the safe choice."
                         } else {
-                            "If dropouts count up, go back one step."
+                            "If gaps in the sound count up, go back one step."
                         };
                         ui.label(RichText::new(about + hint).size(11.0).color(theme::MUTED));
                     }
@@ -567,20 +567,23 @@ impl PiMenu {
             let on = if s.net.is_empty() { String::new() } else { format!("on {} ", net_name(s)) };
             ui.label(RichText::new(format!("· {on}at {}", self.host)).color(theme::MUTED));
         });
-        let faults = s.late + s.underruns + s.dropped;
+        let faults = s.underruns + s.dropped;
         egui::Grid::new("pi_numbers").num_columns(4).spacing([14.0, 4.0]).show(ui, |ui| {
             ui.label("Audio load");
             ui.label(format!("{:.1}%", s.load as f32 / 10.0));
-            ui.label("Dropouts");
+            ui.label("Gaps in the sound").on_hover_text("Moments with nothing to play. Choose a bigger reserve if there are any");
             ui.label(RichText::new(faults.to_string()).color(if faults > 0 { theme::ERR } else { theme::OK }));
             ui.end_row();
             ui.label("Slowest block");
             ui.label(format!("{} us of {}", s.max, if s.block > 0 { s.block } else { 1000 }));
+            ui.label("Late blocks").on_hover_text("Took longer than their time. The reserve covers them: you hear nothing unless there is a gap too");
+            ui.label(s.late.to_string());
+            ui.end_row();
             ui.label("Between blocks");
             ui.label(format!("{} us", s.between));
-            ui.end_row();
             ui.label("Temperature");
             ui.label(format!("{} C at {} MHz", s.celsius, s.mhz));
+            ui.end_row();
             ui.label("Presets");
             ui.label(if s.store.is_empty() { "?" } else { &s.store });
             ui.end_row();

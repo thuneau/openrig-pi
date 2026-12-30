@@ -1,5 +1,5 @@
 /* A real effect file through the loader, on the Pi's instruction set (qemu-aarch64): against the same effect compiled
- * in, damaged files, two at once, a stop. Usage: fxload_test phaser.rfx */
+ * in, damaged files, a preset of v0.22 and a stop. Usage: fxload_test phaser.rfx */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,14 +20,15 @@ static float play(int blocks, float *keep) {
     int32_t in[PI_BLOCK], out[2 * PI_BLOCK]; double e = 0;
     for (int b = 0; b < blocks; b++) {
         for (unsigned i = 0; i < PI_BLOCK; i++) { seed = seed * 1664525u + 1013904223u; in[i] = (int32_t)seed / 4096; }
-        pi_engine_process(in, out); while (pi_engine_idle()) {} pi_fx_step();
+        pi_engine_process(in, out); for (int k = 0; k < 3000 && pi_engine_idle(); k++) {} pi_fx_step();
         for (unsigned i = 0; i < 2 * PI_BLOCK; i++) { const double v = out[i] / 8388608.0; e += v * v; if (keep) keep[b * 2 * (int)PI_BLOCK + (int)i] = (float)v; }
     }
     return 10.0f * log10f((float)(e / (blocks * 2.0 * PI_BLOCK)) + 1e-14f);
 }
+static uint8_t model = (FXCAT_EXT << 3) | FXEXT_LOADED;
 static void choose(int n) {
     const uint8_t e[4] = { 32, 42, (uint8_t)(FX_EXT_LOADED + n), 0 };
-    dsp_set_fx_model(FX_MOD, 0); dsp_set_fx_ext_p(-1, FX_MOD, e);
+    dsp_set_fx_model(FX_MOD, model); dsp_set_fx_ext_p(-1, FX_MOD, e);
     dsp_set_fx_param(FX_MOD, 0, 90); dsp_set_fx_param(FX_MOD, 1, 95); dsp_set_fx_param(FX_MOD, 2, 127); dsp_set_fx_param(FX_MOD, 3, 60);
     dsp_set_fx_enable(FX_MOD, 1);
 }
@@ -52,6 +53,13 @@ int main(int argc, char **argv) {
     seed = 99; play(1000, 0); play(500, c); d = 0; for (int i = 0; i < 24000; i++) d += (a[i] - c[i]) * (a[i] - c[i]);
     CHECK(d > 0.3 * e, "it does nothing: %.1f dB", 10 * log10(d / e + 1e-20));
     choose(1); play(2000, 0); CHECK(pi_fx_put(1, f, n), "replaced while it plays"); play(2000, 0); CHECK(pi_fx_state(1) == PI_FX_PLAYS, "the new one plays");
+    { /* as v0.22 had it: a Stereo Chorus */
+        static float o[24000]; double g = 0;
+        dsp_set_fx_enable(FX_MOD, 0); play(400, 0); model = 0; choose(1); dsp_set_fx_enable(FX_MOD, 0); play(400, 0); seed = 99; dsp_set_fx_enable(FX_MOD, 1); play(1000, 0); play(500, o);
+        for (int i = 0; i < 24000; i++) g += (a[i] - o[i]) * (a[i] - o[i]);
+        printf("as in v0.22: %.1f dB\n", 10 * log10(g / e + 1e-20)); CHECK(g < e * 1e-6, "a preset of v0.22 sounds different");
+        dsp_set_fx_enable(FX_MOD, 0); play(400, 0); model = (FXCAT_EXT << 3) | FXEXT_LOADED; choose(1);
+    }
     CHECK(pi_fx_put(1, 0, 0), "removed"); play(400, 0); const float gone = play(400, 0); CHECK(fabsf(gone - dry) < 0.5f, "without it the signal passes: %.1f, %.1f", gone, dry);
     puts("fxload_test: passed");
     return 0;

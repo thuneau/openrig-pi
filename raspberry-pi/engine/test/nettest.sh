@@ -8,7 +8,7 @@ pi=$(cd "$(dirname "$0")/../.." && pwd)
 work=${WORK:-$pi/../../work-linux}; t=$work/nettest
 rm -rf "$t"; mkdir -p "$t"
 cp -r "$work/circle" "$t/circle"
-opt="-O2 -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000 -DKERNEL_MAX_SIZE=0x400000 -DRIG_SELFTEST -DRIG_NETTEST -fno-pie -fno-stack-protector \
+opt="-O2 -DARM_ALLOW_MULTI_CORE -DKERNEL_STACK_SIZE=0x200000 -DKERNEL_MAX_SIZE=0x400000 -DRIG_SELFTEST -DRIG_NETTEST ${EXTRA:-} -fno-pie -fno-stack-protector \
 -mno-outline-atomics -U_FORTIFY_SOURCE -fno-asynchronous-unwind-tables"
 mk() { make -s -j"$(nproc)" AARCH=64 RASPPI=3 PREFIX64="${PREFIX64:-aarch64-linux-gnu-}" OPTIMIZE="$opt" "$@" >/dev/null; }
 rm -rf "$t/circle/addon/wlan"

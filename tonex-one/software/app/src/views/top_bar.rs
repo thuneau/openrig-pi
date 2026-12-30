@@ -154,8 +154,7 @@ fn desktop_bar(
                     controllers_button(ui, midi, controllers, chrome, tight_touch);
                     pedals_button(ui, tonex);
 
-                    let fw_update_available =
-                        connected && !tonex.is_fw_current() && !tonex.fw_newer_than_bundled();
+                    let fw_update_available = tonex.needs_other_firmware();
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if layout.touch && adaptive::more_button(ui, layout).clicked() {
@@ -189,8 +188,9 @@ fn desktop_bar(
                             let cur = tonex
                                 .fw_version_label()
                                 .unwrap_or_else(|| "an older version".into());
+                            let new = tonex.bundled_fw().map_or(BUNDLED_FW_VERSION, |fw| fw.version);
                             format!(
-                                "Newer firmware {BUNDLED_FW_VERSION} available (Pi runs {cur}) - click to update"
+                                "Newer firmware {new} available (Pi runs {cur}) - click to update"
                             )
                         } else {
                             "Boot OpenRig Firmware to RAM (RAM only), back up stock firmware, or manage custom firmware"
@@ -441,6 +441,14 @@ fn app_bar(
                         .clicked()
                 {
                     out.push(Intent::Tonex(TonexIntent::SaveSlot(slot)));
+                }
+                if dirty
+                    && ui
+                        .add(egui::Button::new(RichText::new("Save as…").color(theme::OK)).min_size(egui::vec2(72.0, h)))
+                        .on_hover_text("Save this with its edits as another preset. This one stays as you last saved it")
+                        .clicked()
+                {
+                    out.push(Intent::Tonex(TonexIntent::OpenSaveAs(None)));
                 }
                 shell.show_update_button(ui, ctx);
                 // The rest of the row: the preset.

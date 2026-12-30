@@ -19,10 +19,10 @@ It is [OpenRig for ToneX One](https://github.com/askitcommv-bit/openrig-tonex-on
 - **Six reverbs that exist only here**: Lush Hall, Lush Plate, Lush Room, Lush Bloom, Lush Choir and Lush Sky.
 - **Reverbs from impulse responses**: load WAV files of real halls, plates and springs, up to 10 seconds in stereo. The Pi keeps up to 100 of them for all presets.
 - **Four modulation effects that exist only here**: Lush Chorus with up to eight voices, Wide Chorus, True TZF (a flanger that sweeps right through zero), and the barber pole Endless Flanger.
-- **Effects you can load** from files, as you load captures, with a multi-stage phaser as the first one. [You can write your own.](raspberry-pi/effects/README.md)
-- **150 presets** on the SD card, with trails between them, setlists, a looper, a tuner and tap tempo.
+- **Effects you can load** from files, as you load captures: a rotary speaker and a multi-stage phaser come with it, as many of them in a preset as you like. [You can write your own.](raspberry-pi/effects/README.md)
+- **150 presets** on the SD card that follow each other without a gap, setlists, a looper, a tuner and tap tempo.
 - **A riff recorder**: record up to 30 seconds of dry guitar and let the Pi loop it while you turn knobs.
-- **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app. They also work without the app.
+- **MIDI controllers** on the Pi's USB ports or through the audio interface, with learning in the app, for nearly every knob. They also work without the app.
 - **Cable or WiFi.** The app finds the Pi by itself, installs updates over the network, and can go back to the version before.
 
 How much it can carry: two A2-Full amps, an A2-Full pedal and Lush Sky play without dropouts on a Pi 4B. With a reverb from an impulse response the pedal plays A2-Lite instead; the app sees to that. Boards from revision 1.4 on run at 1.8 GHz, which gives heavy presets more room.
@@ -51,7 +51,7 @@ Get the two files from [Releases](https://github.com/thuneau/openrig-pi/releases
 5. Press **Pi** at the top, then **Show the code**, and type the code from the Pi's screen. That pairs this computer. After that you can choose the guitar input, the outputs and the latency there, and set up WiFi.
 6. A new Pi starts in bypass, so you hear the dry guitar. Click **Bypass: ON** above the chain to hear the preset.
 
-**To load an effect** such as `Stage-Phaser.rfx` from the release, choose **Load effect…** in a Modulation 1 block. For your own reverbs, choose **IR Reverb** in a reverb block and load a WAV file.
+**To load an effect** such as `Stage-Phaser.rfx` from the release, choose **Load effect…** in an Extended FX block. For your own reverbs, choose **IR Reverb** in a reverb block and load a WAV file.
 
 Later versions install from the app. It carries the matching version for the Pi: press **Pi**, then **Update to v…**. The new version starts as a trial. If it's good, press **Keep this version**. If not, switch the Pi off and on, and the old one is back.
 
@@ -66,7 +66,7 @@ Later versions install from the app. It carries the matching version for the Pi:
 
 ## Not there yet
 
-A rotary speaker of the Pi's own, lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
+Lights on MIDI controllers, pairing without a screen, macOS and Linux versions of the app that someone has tried.
 
 ## Build it yourself
 

@@ -12,7 +12,7 @@ extern "C" {
 
 #define PI_BLOCK        24u /* samples per block, half a millisecond: engine.mk builds the firmware for it */
 #define PI_BLOCK_US     500u
-#define PI_POOL_BYTES   (100u * 1024u * 1024u) /* 48 MB for reverbs from files (pi_ir.h), 6 MB for the riff recorder, 4 for loaded effects, some 8 MB for the Pi's own effects, the rest stands in for the pedal's external RAM */
+#define PI_POOL_BYTES   (168u * 1024u * 1024u) /* 48 MB for reverbs from files (pi_ir.h), 6 MB for the riff recorder, 68 for loaded effects, some 8 MB for the Pi's own effects, the rest stands in for the pedal's external RAM */
 #define PI_NAME_BYTES   20u
 
 /* Same numbers as the signed network commands (rig.cjs). */
@@ -44,6 +44,8 @@ void     pi_out_set(uint32_t cut);
 
 /* Nothing has changed for a second: no new preset, no reverb being prepared. Once per block. */
 int  pi_engine_calm(void);
+void dsp_pi_block_took(uint32_t cycles);
+int  dsp_pi_long_block(int which, uint32_t v[8], uint16_t us[20]); /* dsp.c */
 int  pi_engine_idle(void);  /* one short slice of background work between blocks; 0 = nothing to do */
 void pi_engine_command(unsigned op, unsigned value);
 void pi_engine_status(pi_status_t *out);

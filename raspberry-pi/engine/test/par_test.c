@@ -10,6 +10,9 @@
 #include "preset_store.h"
 #include "dsp.h"
 
+/* A preset change does as much between two blocks as there is time for: here the clock stands still, so that both
+ * runs do the same (linked with --wrap=board_cycles). */
+uint32_t __wrap_board_cycles(void) { return 0u; }
 static void *worker(void *p) { (void)p; pi_par_worker(); return 0; }
 static uint32_t rng = 7u;
 static uint32_t rnd(uint32_t n) { rng = rng * 1664525u + 1013904223u; return (rng >> 8) % n; }

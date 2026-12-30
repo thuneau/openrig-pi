@@ -278,6 +278,7 @@ pub fn tempo_kind(blk: usize, raw_model: u8) -> Option<(TempoKind, u8)> {
         FX_MOD => TempoKind::Mod,
         FX_MOD2 => TempoKind::Mod2,
         FX_DYNEQ if sub == FXEXT_LOFI_DELAY => TempoKind::LofiDelay,
+        FX_DYNEQ if sub == crate::tonex::FXEXT_LOADED => TempoKind::Mod,
         _ => return None,
     };
     Some((kind, sub))

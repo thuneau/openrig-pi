@@ -6,6 +6,9 @@
 #define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_SEQ_CST)
 #define MAGIC  0x31584652u /* "RFX1" */
 #define FORMAT 1u
+#define V1_BYTES 440u      /* rig_fx_t of version 1 */
+#define V2_BYTES 448u
+#define SLOT_BYTES ((size_t)RIG_FX_LOADED_BYTES + RIG_FX_LOADED_MORE)
 #define TRIAL  5u          /* seconds a new effect has to survive */
 
 typedef struct { uint32_t magic, crc, format, code, entry, places, spare[10]; } head_t; /* build.py */
@@ -28,7 +31,7 @@ const char *pi_fx_wrong(const uint8_t *d, uint32_t bytes) {
     if (h->format != FORMAT) return "made for another version";
     if (h->code > PI_FX_MAX || h->places > 4096u || bytes != sizeof *h + h->code + 4u * h->places) return "incomplete";
     if (qspi_crc32(d + 8, bytes - 8u) != h->crc) return "damaged";
-    if (h->entry % 8u || h->entry + sizeof(rig_fx_t) > h->code) return "damaged";
+    if (h->entry % 8u || h->entry + V1_BYTES > h->code) return "damaged";
     const uint32_t *place = (const uint32_t *)(const void *)(d + sizeof *h + h->code);
     for (uint32_t i = 0; i < h->places; i++) {
         uint64_t v;
@@ -47,7 +50,10 @@ static int text_ok(const char *s, const uint8_t *code, uint32_t bytes, uint32_t 
 }
 static int fx_ok(const rig_fx_t *f, const uint8_t *c, uint32_t n) {
     const uint8_t *s = (const uint8_t *)(uintptr_t)f->start, *p = (const uint8_t *)(uintptr_t)f->process;
-    if (f->version != RIG_FX_VERSION || f->bytes > RIG_FX_LOADED_BYTES || f->knobs > RIG_FX_LOADED_KNOBS) return 0;
+    if (f->version < 1u || f->version > RIG_FX_VERSION) return 0;
+    if (f->version >= 2u && ((const uint8_t *)f + V2_BYTES > c + n || f->more > RIG_FX_LOADED_MORE)) return 0;
+    if (f->version >= 3u && ((const uint8_t *)f + sizeof *f > c + n || !text_ok(f->shows, c, n, 40u) || (f->shows && f->bytes < sizeof(rig_fx_show_t)))) return 0;
+    if (f->bytes > RIG_FX_LOADED_BYTES || f->knobs > RIG_FX_LOADED_KNOBS) return 0;
     if (s < c || s >= c + n || p < c || p >= c + n || !f->name || !text_ok(f->name, c, n, 23u) || !text_ok(f->author, c, n, 31u) || !text_ok(f->about, c, n, 119u)) return 0;
     for (uint32_t k = 0; k < f->knobs; k++) {
         const rig_fx_knob_t *q = &f->knob[k];
@@ -156,12 +162,19 @@ int pi_fx_step(void) {
 #define SLOTS 16
 static uint8_t *g_mem;
 static struct { uint32_t no, cleared; uint8_t file; } g_slot[SLOTS];
+static struct { rig_fx_show_t is; uint32_t at; uint8_t file; } g_show[SLOTS];
 static struct { uint32_t calls, slow; } g_time[PI_FX_COUNT + 1];
 typedef struct { const rig_fx_t *fx; void *mem; const float *l, *r; float *ol, *or_; const float *knob; unsigned n; } job_t;
 
 void pi_fx_init(void *mem, unsigned slots) { g_mem = slots <= SLOTS ? (uint8_t *)mem : 0; pi_guard_init(); }
 void pi_fx_block(void) { ST(g_blocks, g_blocks + 1u); }
 void pi_fx_clear(int slot) { if (slot >= 0 && slot < SLOTS) g_slot[slot].no = 0u; }
+const char *pi_fx_shows(int n) { const rig_fx_t *f = pi_fx_get(n); return f && f->version >= 3u ? f->shows : 0; }
+int pi_fx_show(int slot, rig_fx_show_t *to) {
+    if (slot < 0 || slot >= SLOTS || !g_show[slot].file || g_blocks - g_show[slot].at > 4u) return 0;
+    *to = g_show[slot].is;
+    return 1;
+}
 uint32_t pi_fx_serial(void) { return LD(g_serial); }
 int pi_fx_state(int n) { return n >= 1 && n <= PI_FX_COUNT ? (int)LD(g_fx[n].state) : PI_FX_NONE; }
 const rig_fx_t *pi_fx_get(int n) { return n >= 1 && n <= PI_FX_COUNT ? LD(g_fx[n].fx) : 0; }
@@ -197,7 +210,7 @@ static int stop(int n, uint32_t why) {
     ST(g_serial, g_serial + 1u);
     return 0;
 }
-int pi_fx_play(int slot, int n, const float *l, const float *r, float *ol, float *or_, unsigned samples, const uint8_t knob[RIG_FX_LOADED_KNOBS], float hz) {
+int pi_fx_play(int slot, int n, const float *l, const float *r, float *ol, float *or_, unsigned samples, const uint8_t knob[RIG_FX_LOADED_KNOBS], float hz, float bpm, float beat) {
     if (!g_mem || slot < 0 || slot >= SLOTS || n < 1 || n > PI_FX_COUNT) return 0;
     entry_t *e = &g_fx[n];
     const rig_fx_t *fx = LD(e->fx);
@@ -209,7 +222,7 @@ int pi_fx_play(int slot, int n, const float *l, const float *r, float *ol, float
         return 0;
     }
     float k[RIG_FX_KNOBS] = { 0 };
-    job_t j = { fx, g_mem + (size_t)slot * RIG_FX_LOADED_BYTES, l, r, ol, or_, k, samples };
+    job_t j = { fx, g_mem + (size_t)slot * SLOT_BYTES, l, r, ol, or_, k, samples };
     const uint32_t no = LD(e->no);
     if (g_slot[slot].no != no || g_slot[slot].file != n) { g_slot[slot].no = no; g_slot[slot].file = (uint8_t)n; g_slot[slot].cleared = 0u; }
     if (g_slot[slot].cleared <= fx->bytes) { /* 64 KB in every block */
@@ -226,6 +239,7 @@ int pi_fx_play(int slot, int n, const float *l, const float *r, float *ol, float
     }
     for (uint32_t i = 0; i < fx->knobs; i++) k[i] = value(&fx->knob[i], knob[i]);
     if (hz > 0.0f) k[0] = hz;
+    k[RIG_FX_BPM] = bpm; k[RIG_FX_BEAT] = beat;
     const uint32_t t = board_cycles();
     ST(g_inside, (uint32_t)n);
     const int bad = pi_guard_call(play_it, &j);
@@ -238,6 +252,8 @@ int pi_fx_play(int slot, int n, const float *l, const float *r, float *ol, float
     }
     for (unsigned i = 0; i < samples; i++) /* not a number, or far too loud */
         if (!(ol[i] > -1000.0f && ol[i] < 1000.0f && or_[i] > -1000.0f && or_[i] < 1000.0f)) return stop(n, PI_FX_CRASHED);
+    g_show[slot].file = 0u;
+    if (fx->version >= 3u && fx->shows) { memcpy(&g_show[slot].is, j.mem, sizeof(rig_fx_show_t)); g_show[slot].at = g_blocks; g_show[slot].file = (uint8_t)n; }
     return 1;
 }
 #if !defined(__aarch64__) || defined(PI_USER_TEST)

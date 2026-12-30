@@ -75,9 +75,16 @@ enum {
     FXEXT_LOFI_DELAY   = 3, /* Lo-Fi / Glitch / Pitch Delay */
     FXEXT_LOFI_REVERB  = 4, /* Lo-Fi Reverb */
     FXEXT_RESONATOR    = 5, /* Sympathetic String Resonator */
-    FXEXT_FB_LOOPER    = 6  /* Internal FX Feedback Looper */
+    FXEXT_FB_LOOPER    = 6, /* Internal FX Feedback Looper */
+    FXEXT_LOADED       = 7  /* the Pi only: an effect from a file (pi_fx.h). A pedal passes the signal on */
 };
 #define FX_MODEL_DYNEQ ((uint8_t)((FXCAT_EXT << 3) | FXEXT_DYNEQ))
+
+/* A category has room for eight types, and the Delay's eight are taken. Its ninth goes by a number no Gate
+ * uses (Gate sub-models 3..7 are free), in every slot, the Delay's own too. Only fx_effective_cat, fx_sub_model
+ * and fx_type_of know: to everything else it's Delay sub-model FXDLY_TWIN. */
+#define FXDLY_TWIN 8u /* Twin Echo (fx_twin.h) */
+#define FX_MODEL_TWIN_ECHO ((uint8_t)((FXCAT_GATE << 3) | 3u))
 
 #ifdef OPENRIG_PI
 #define FX_ASSIGNABLE_SLOTS 16 /* the EQ stores and masks have 4 bits and 16 bits for these: no more */
@@ -93,11 +100,7 @@ enum {
 
 /* Clickless block changes: a block turning on or off, or changing type, crossfades over 5 ms, and the
  * input into a Delay / Reverb line ramps over the same 5 ms. Switched in one go the waveform jumps (a
- * click), and a step written into a delay line comes back in every echo. The TONEX Pedal only until it is
- * tried on a ToneX One: define it for every board to turn it on there (the code has nothing board-specific). */
-#if (defined(TONEX_PEDAL_IK129) || defined(OPENRIG_PI)) && !defined(FX_CLICKLESS_BLOCKS)
-#define FX_CLICKLESS_BLOCKS 1
-#endif
+ * click), and a step written into a delay line comes back in every echo. */
 #define FX_ONOFF_STEP (1.0f / 240.0f) /* 5 ms at 48 kHz */
 
 /* 4-Tap Modulated reads each tap's window of the delay line once per block (fx.c), not per sample:
@@ -225,6 +228,20 @@ typedef struct {
     uint8_t p[4];    /* 0..127 four full normalized parameters */
 } fx_block_t;
 
+/* What an effect runs with: the block as it is set, and its knobs as they are right now. A knob that is
+ * turned goes to its new setting in ~10 ms (fx_run.h): under an expression pedal every step of 1/127 is
+ * a small click. Effects read k[]; p[] is for what has nothing in between (a key, a pattern, a note)
+ * and for what moves at a pace of its own (Delay Time, Whammy). */
+typedef struct {
+    union {
+        fx_block_t set;
+        struct { uint8_t enabled, model, p[4]; };
+    };
+    uint8_t moving;  /* bit n: k[n] is on its way to p[n] */
+    float   k[4];    /* 0..127 */
+    float   lead[4]; /* the first of the two steps k[] follows with: no corner where a big move starts */
+} fx_run_t;
+
 /* Maps an assignable block ID (0..11 except 3,4) to a dense 0..9 state index (-1 for NAM/CAB). */
 static inline int fx_slot_index(uint8_t blk) {
     switch (blk) {
@@ -284,13 +301,23 @@ static inline uint8_t fx_default_cat(uint8_t blk) {
 static inline uint8_t fx_effective_cat(uint8_t blk, uint8_t raw_model) {
     uint8_t def = fx_default_cat(blk);
     if (def == 0u) return 0u;
+    if (raw_model == FX_MODEL_TWIN_ECHO) return FXCAT_DELAY;
     uint8_t ov = (raw_model >> 3) & 0x0Fu;
     if (ov >= FXCAT_GATE && ov <= FXCAT_EXT) return ov;
     return def;
 }
 
 static inline uint8_t fx_sub_model(uint8_t raw_model) {
-    return raw_model & 0x07u;
+    return raw_model == FX_MODEL_TWIN_ECHO ? FXDLY_TWIN : raw_model & 0x07u;
+}
+
+/* The model byte that names this type in any slot: a slot's own category spelled out. A Gate number without a
+ * type plays as the Classic Gate, so it is that; only FX_MODEL_TWIN_ECHO itself is the Twin Echo. */
+static inline uint8_t fx_type_of(uint8_t blk, uint8_t raw_model) {
+    raw_model &= 0x7Fu;
+    const uint8_t type = (raw_model >> 3) ? raw_model : (uint8_t)((fx_default_cat(blk) << 3) | raw_model);
+    const int gate = (type >> 3) == FXCAT_GATE && raw_model != FX_MODEL_TWIN_ECHO;
+    return (gate && (type & 7u) > 2u) ? (uint8_t)(FXCAT_GATE << 3) : type;
 }
 #ifdef OPENRIG_PI
 /* The Pi's NAM pedal: a Drive block of the first type (TS808, which a pedal plays instead) whose third
@@ -299,15 +326,17 @@ static inline uint8_t fx_sub_model(uint8_t raw_model) {
 /* What a block really plays on the Pi, beyond its type: its own modulation effects (fx_sweep.h) by number, the NAM
  * pedal, or 0. A change of this is a change of type. */
 #define FX_KIND_PED 0x80u
-#define FX_EXT_LOADED 20u /* Stereo Chorus with this + n as its third extra setting: loaded effect n (pi_fx.h), up to 100 */
+#define FX_EXT_LOADED 20u /* FXEXT_LOADED with this + n as its third extra setting: loaded effect n (pi_fx.h), up to 100. In v0.22 it was a Stereo Chorus */
 static inline int fx_is_ped(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
     return ext[2] == FX_EXT_PED && fx_sub_model(raw_model) == 0u && fx_effective_cat(blk, raw_model) == FXCAT_DRIVE;
 }
 static inline uint8_t fx_kind(uint8_t blk, uint8_t raw_model, const uint8_t ext[4]) {
     static const uint8_t sweep_type[4] = { 1u, 0u, 3u, 2u }; /* Tri-Chorus, Stereo Chorus, Jet, Classic Flanger */
     if (fx_is_ped(blk, raw_model, ext)) return FX_KIND_PED;
-    if (fx_effective_cat(blk, raw_model) != FXCAT_MOD) return 0u;
-    if (ext[2] > FX_EXT_LOADED && ext[2] < 0x80u) return fx_sub_model(raw_model) == 0u ? ext[2] : 0u;
+    const uint8_t cat = fx_effective_cat(blk, raw_model), sub = fx_sub_model(raw_model);
+    if (ext[2] > FX_EXT_LOADED && ext[2] < 0x80u)
+        return (cat == FXCAT_EXT && sub == FXEXT_LOADED) || (cat == FXCAT_MOD && sub == 0u) ? ext[2] : 0u;
+    if (cat != FXCAT_MOD) return 0u;
     if (ext[2] < 1u || ext[2] > 4u) return 0u;
     return sweep_type[ext[2] - 1u] == fx_sub_model(raw_model) ? ext[2] : 0u;
 }
@@ -332,13 +361,12 @@ void fx_reset_state(void);
  * run the time effects until it returns 1. Start with a zeroed job. */
 typedef struct { uint32_t region, off, v16_reg, v16_off; } fx_reset_job_t;
 int  fx_reset_state_step(fx_reset_job_t *job, uint32_t max_bytes);
-/* Clears up to max_samples of SDRAM delay memory a delay no longer uses (turned off or shortened),
- * so a delay that starts later clears nothing inside an audio block. Returns 1 if it did some.
- * Not while a fx_reset_state_step job is running (it sizes its work from the same marks). */
-int  fx_background_step(uint32_t max_samples);
+/* Clears a slice of reverb memory nothing plays from any more, between audio blocks. Returns 1 if it
+ * did some. Not while a fx_reset_state_step job is running. */
+int  fx_background_step(void);
 void fx_reset_pre_time_state(void); /* Reset pre-Delay/Reverb transient filters at 0.0 without touching trails! */
 /* The same, except the state slots in keep_slots and the pitch instances in keep_pitch (the
- * effects that carry the tails through a switch, sw_keep.h). */
+ * effects that play on through a switch, sw_keep.h). */
 COLD_TEXT void fx_reset_pre_time_keep(uint16_t keep_slots, uint8_t keep_pitch);
 /* Clears the ring memory of Mod 1 / rotary / pitch (sw_keep.h SW_RING_* bits, kept when set in
  * `keep`), up to max_bytes a call; returns 1 when done. Start with a zeroed job. Only at 0.0, with
@@ -378,6 +406,8 @@ static inline uint8_t rev_ext_valid(uint8_t v) {
 }
 void fx_set_rev_ext(uint8_t v);
 void fx_set_preset_flags(uint16_t flags);
+/* 1 while Pitch Glide instance `inst` is away from rest: it sounds on after the block is switched off. */
+COLD_TEXT int fx_pitch_gliding(int inst);
 void fx_set_ext_p(int slot_idx, const uint8_t p[4]);
 COLD_TEXT void fx_set_tone_cfg(const fx_tone_cfg_t *cfg);
 /* Delay instance `inst` plays these taps when its block is 4-Tap Modulated (NULL = the original
@@ -402,8 +432,8 @@ void fx_set_eq_ext_block(int sidx, const eq_ext_cfg_t *cfg);
 void fx_set_eq_ext(const eq_ext_cfg_t *cfg);
 
 /* Individual 48-sample stereo block processors (run in ITCM/OCRAM @ 48 kHz) */
-void fx_process_gate(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_comp(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
+void fx_process_gate(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_comp(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
 /* Each assignable slot's compressor meters since the last call, in fx_slot_index order, then
  * clears them. gain: what the compressor does to the level (out vs in) as 64 + 2 x dB (0.5 dB
  * steps, -32..+31.5 dB; the one furthest from 0 dB; 64 when silent or not a compressor).
@@ -413,49 +443,52 @@ COLD_TEXT void fx_take_comp_meters(uint8_t gain[FX_ASSIGNABLE_SLOTS], float in_p
 /* Pitch model 7 (Pitch Glide) glides to its interval while the block is on and back to unison
  * after it is switched off: call it for an Off Pitch Glide block too (at rest it only keeps its
  * ring fresh, so switching on starts at once). */
-void fx_process_pitch(int slot_idx, int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_filter(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_drive(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_drive2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b); /* FXCAT_DRIVE2 */
-void fx_process_eq(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-#ifdef FX_CLICKLESS_BLOCKS
+void fx_process_pitch(int slot_idx, int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_filter(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_drive(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_drive2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b); /* FXCAT_DRIVE2 */
+void fx_process_eq(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
 void fx_mod_line_clear(void);
 #ifdef OPENRIG_PI
 /* One of the Pi's own modulation effects in this block (kind from fx_kind, with the block's extra settings). */
-void fx_process_sweep(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, uint8_t kind, const uint8_t ext[4]);
+void fx_process_sweep(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b, uint8_t kind, const uint8_t ext[4]);
 void fx_sweep_clear(int slot_idx);
 #endif
-#endif
-void fx_process_mod(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_mod2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
-void fx_process_delay(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b);
+void fx_process_mod(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_mod2(int slot_idx, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
+void fx_process_delay(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b);
 /* Delay line memory a delay with these settings needs (its time + margin), in samples. */
 uint32_t fx_delay_need(const fx_block_t *b, int inst);
-/* What each delay instance needs now (0 = not playing): they share the delay line, A from the
- * start and B from the end, so together they get up to 435 ms. */
+/* What each delay instance needs now (0 = not playing). Each has its own SDRAM line; without SDRAM
+ * they share one, A from the start and B from the end, so together they get up to 435 ms. */
 void fx_set_delay_needs(uint32_t n0, uint32_t n1);
 
-/* 3-state per-block Delay Kill Dry via fx_ext_p[blk][0] (v1.4.8, #90). */
+/* A Delay block's settings besides its knobs (fx_ext_p[blk]). [0]: Kill Dry (v1.4.8, #90); the Twin Echo's
+ * [1] Modulation Rate, [2] Saturation, [3] Spacing (twin_set_t, fx_twin.h). */
 #define DLY_KILL_DRY_INHERIT 0u /* Follow preset-level FX_TONE_FLAG_KILL_DRY (legacy default) */
 #define DLY_KILL_DRY_OFF     1u /* Explicit OFF for this delay block */
 #define DLY_KILL_DRY_ON      2u /* Explicit ON  for this delay block */
 
 /* Spillover / Trails variants: input_en=1 feeds guitar into FX, input_en=0 lets existing tail ring out! */
-void fx_delay_set_kill_dry(int inst, uint8_t mode);
-void fx_process_delay_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en);
+void fx_delay_set_ext_p(int inst, const uint8_t p[4]);
+COLD_TEXT uint8_t fx_delay_spacing(int inst); /* the Spacing it plays with */
+void fx_process_delay_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b, int input_en);
 void fx_reverb_set_ext_p(int inst, uint8_t mod_cc, uint8_t drip_cc);
 #ifdef OPENRIG_PI
 /* The block's other two extra settings. alg 1..6 on types Hall, Studio Plate, Studio Room, Cloud, Ambient
  * Shimmer and Shimmer Plate plays the Pi's Lush Hall, Plate, Room, Bloom, Choir or Sky (fx_lush.h). drip_cc
  * is their pre-delay, own_cc the type's own knob. A pedal plays the type itself. */
 void fx_reverb_set_alg(int inst, uint8_t alg, uint8_t own_cc);
+/* Instance `inst` plays another of the Pi's own reverbs (or another file) than these extra settings mean. */
+int fx_reverb_other_alg(int inst, uint8_t alg, uint8_t own_cc);
 #define FX_REV_ALG_IR 7u /* on type Hall: the file own_cc of the library plays (pi_ir.h) */
 #endif
-void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_block_t *b, int input_en);
+void fx_process_reverb_trails(int inst, float l[DSP_BLOCK_SIZE], float r[DSP_BLOCK_SIZE], const fx_run_t *b, int input_en);
 int  fx_delay_has_tail(int inst);
 int  fx_reverb_has_tail(int inst);
 /* Request a tank / ring wipe on the next audio block (enable rising edge / model change). */
 void fx_reverb_request_clear(int inst);
 void fx_delay_request_clear(int inst);
+void fx_delay_let_go(int inst); /* its tail ends here: the line is free */
 
 #endif /* TONEX_FX_H */

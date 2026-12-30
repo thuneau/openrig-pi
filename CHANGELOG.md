@@ -1,6 +1,24 @@
 # Changes
 
-The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.0 (firmware v1.4.14).
+The history of OpenRig for ToneX One, which this is made from, is in [tonex-one/CHANGELOG.md](tonex-one/CHANGELOG.md). This version is based on its v1.6.2 (firmware v1.4.16).
+
+## v0.24.3, 2026-12-29
+
+- **Fixed: the Pi could fail to start without a screen.** If it found no screen to set up at power-on, it stopped. Now it starts and plays without one.
+- Everything that is new in OpenRig v1.6.1 and v1.6.2, on the Pi:
+  - Preset changes without a gap: what two presets share plays on, and one amp goes over into the next. The NAM pedal and the Pi's own reverbs take part.
+  - Knobs, sliders and the A/B blend move without steps under an expression pedal, and nearly every setting of a block can have a controller.
+  - Twin Echo, a delay with two lines.
+  - Swap with…: a preset trades places with one in any setlist.
+  - Reset, Undo and A/B play the capture they bring back, at its own level.
+  - Bypass fades, and what rings on is heard to its end.
+- Save as…: puts what plays now, with its edits, into another preset, and the one it was made from stays as it was saved. Before, copying an edited preset could lose the split and some effects, change the original, and be gone after a restart of the Pi. A place that is taken is never replaced without asking.
+- Rotary Speaker, a new effect to load: a tube amp, a turning horn and drum, and two microphones. A foot switch goes from slow to fast, and horn and drum each take their own time.
+- Loaded effects are in Extended FX now, and as many blocks as you like can play one. Presets from v0.22 move there by themselves when they are played; save them to keep that.
+- Loaded effects can have meters in the app, and one stays in its block when an older answer from the Pi arrives after it.
+- The Pi's numbers tell late blocks, which the reserve covers, from gaps you can hear.
+- The app shows a MIDI controller that was plugged into the Pi before the app connected.
+- For those who write effects: up to 4 MB for recordings, buttons, meters, the tempo and the beat. Effects built for v0.22 still work; the new Rotary Speaker needs this version.
 
 ## v0.22.3, 2026-12-27
 
